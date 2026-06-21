@@ -36,13 +36,12 @@ The GTSAM library has three primary components necessary for the construction of
 
 The library is organized according to the following directory structure:
 
-    3rdparty      local copies of third party libraries e.g. Eigen3 and CCOLAMD
+    3rdparty      local copies of third party libraries e.g. CCOLAMD
     base          provides some base Math and data structures, as well as test-related utilities
     geometry      points, poses, tensors, etc
     inference     core graphical model inference such as factor graphs, junction trees, Bayes nets, Bayes trees 
     linear        inference specialized to Gaussian linear case, GaussianFactorGraph etc...
     nonlinear     non-linear factor graphs and non-linear optimization
     slam          SLAM and visual SLAM application code
-
 
 

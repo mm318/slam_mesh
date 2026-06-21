@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.0)
+cmake_minimum_required(VERSION 3.10)
 
 # new feature to Cmake Version > 2.8.12
 # Mac ONLY. Define Relative Path on Mac OS
@@ -22,6 +22,9 @@ endif()
 project(GTSAM
         LANGUAGES CXX C
         VERSION "${GTSAM_VERSION_MAJOR}.${GTSAM_VERSION_MINOR}.${GTSAM_VERSION_PATCH}")
+set(CMAKE_PROJECT_COMPAT_VERSION "${GTSAM_VERSION_STRING}" CACHE STRING "CMake project compatibility version" FORCE)
+set(CMAKE_PROJECT_DESCRIPTION "Georgia Tech Smoothing and Mapping library" CACHE STRING "CMake project description" FORCE)
+set(CMAKE_PROJECT_HOMEPAGE_URL "https://github.com/borglab/gtsam" CACHE STRING "CMake project homepage URL" FORCE)
 
 message(STATUS "GTSAM Version: ${GTSAM_VERSION_STRING}")
 

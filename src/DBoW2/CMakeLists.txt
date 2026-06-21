@@ -1,5 +1,8 @@
-cmake_minimum_required(VERSION 3.0)
+cmake_minimum_required(VERSION 3.10)
 project(DBoW2)
+set(CMAKE_PROJECT_COMPAT_VERSION "0" CACHE STRING "CMake project compatibility version" FORCE)
+set(CMAKE_PROJECT_DESCRIPTION "DBoW2 bag-of-words library" CACHE STRING "CMake project description" FORCE)
+set(CMAKE_PROJECT_HOMEPAGE_URL "https://github.com/dorian3d/DBoW2" CACHE STRING "CMake project homepage URL" FORCE)
 include(ExternalProject)
 
 option(BUILD_DBoW2   "Build DBoW2"            ON)
@@ -62,4 +65,3 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/DBoW2Config.cmake"
 install(FILES "${PROJECT_BINARY_DIR}/DBoW2Config.cmake" 
   DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/cmake/DBoW2/)
 install(DIRECTORY ${DEPENDENCY_INSTALL_DIR}/ DESTINATION ${CMAKE_INSTALL_PREFIX} OPTIONAL)
-

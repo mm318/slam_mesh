@@ -1,5 +1,8 @@
-cmake_minimum_required (VERSION 3.5)
+cmake_minimum_required (VERSION 3.10)
 project(kimera_vio VERSION 1.0 LANGUAGES CXX C)
+set(CMAKE_PROJECT_COMPAT_VERSION "${PROJECT_VERSION}" CACHE STRING "CMake project compatibility version" FORCE)
+set(CMAKE_PROJECT_DESCRIPTION "Kimera visual inertial odometry" CACHE STRING "CMake project description" FORCE)
+set(CMAKE_PROJECT_HOMEPAGE_URL "https://github.com/MIT-SPARK/kimera-vio" CACHE STRING "CMake project homepage URL" FORCE)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

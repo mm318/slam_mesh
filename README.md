@@ -97,8 +97,6 @@ All source-built projects were installed into the local `install/` prefix.
 cmake -S src/gtsam -B build/gtsam \
   -DCMAKE_INSTALL_PREFIX="$PWD/install" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DGTSAM_USE_SYSTEM_EIGEN=ON \
   -DGTSAM_POSE3_EXPMAP=ON \
   -DGTSAM_ROT3_EXPMAP=ON \
   -DGTSAM_TANGENT_PREINTEGRATION=OFF \
@@ -117,7 +115,6 @@ cmake --install build/gtsam
 cmake -S src/opengv -B build/opengv \
   -DCMAKE_INSTALL_PREFIX="$PWD/install" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DBUILD_TESTS=OFF \
   -DBUILD_PYTHON=OFF \
   -DOPENGV_BUILD_WITH_MARCH_NATIVE=OFF
@@ -131,7 +128,6 @@ cmake --install build/opengv
 cmake -S src/DBoW2 -B build/DBoW2 \
   -DCMAKE_INSTALL_PREFIX="$PWD/install" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DBUILD_Demo=OFF
 cmake --build build/DBoW2 --parallel 8
 cmake --install build/DBoW2
@@ -143,7 +139,6 @@ cmake --install build/DBoW2
 cmake -S src/Kimera-RPGO -B build/Kimera-RPGO \
   -DCMAKE_INSTALL_PREFIX="$PWD/install" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DCMAKE_PREFIX_PATH="$PWD/install" \
   -DGTSAM_BUILD_TESTS=OFF
 cmake --build build/Kimera-RPGO --parallel 8
@@ -156,7 +151,6 @@ cmake --install build/Kimera-RPGO
 cmake -S src/kimera-vio -B build/kimera-vio \
   -DCMAKE_INSTALL_PREFIX="$PWD/install" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DCMAKE_PREFIX_PATH="$PWD/install" \
   -DKIMERA_BUILD_TESTS=OFF \
   -DKIMERA_DOWNLOAD_VOCABULARY=OFF
@@ -168,25 +162,6 @@ The ORB vocabulary download was disabled to keep dependencies under the apt and
 requested-source constraints. For loop-closure runtime use, provide an
 `ORBvoc.yml` manually or reconfigure Kimera-VIO with
 `-DKIMERA_DOWNLOAD_VOCABULARY=ON` if downloading the vocabulary is acceptable.
-
-## Local Source Patches
-
-The requested upstream source trees needed small compatibility patches for this
-toolchain:
-
-- `src/opengv/CMakeLists.txt`: added `OPENGV_BUILD_WITH_MARCH_NATIVE` and built
-  with it off so OpenGV does not use `-march=native` while GTSAM is built without
-  native architecture flags.
-- `src/Kimera-RPGO/CMakeLists.txt`: changed the C++ standard from 11 to 14
-  because Boost 1.90's Boost.Math headers require C++14.
-- `src/kimera-vio/CMakeLists.txt`: added `KIMERA_DOWNLOAD_VOCABULARY` so the
-  Dropbox vocabulary download can be disabled during configure.
-- `src/kimera-vio/src/frontend/RgbdCamera.cpp`: added the OpenCV viz header
-  needed for `cv::viz::Color`.
-- `src/kimera-vio/include/kimera-vio/mesh/MeshOptimization.h`: added the OpenCV
-  viz header needed for `cv::viz::Viz3d`.
-- `src/kimera-vio/include/kimera-vio/utils/UtilsNumerical.h`: added standard
-  library includes required by newer compilers.
 
 ## Verification
 

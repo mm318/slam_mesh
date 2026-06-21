@@ -1,5 +1,8 @@
-cmake_minimum_required (VERSION 3.5)
+cmake_minimum_required (VERSION 3.10)
 project(kimera_rpgo VERSION 1.0 LANGUAGES CXX)
+set(CMAKE_PROJECT_COMPAT_VERSION "${PROJECT_VERSION}" CACHE STRING "CMake project compatibility version" FORCE)
+set(CMAKE_PROJECT_DESCRIPTION "Kimera robust pose graph optimizer" CACHE STRING "CMake project description" FORCE)
+set(CMAKE_PROJECT_HOMEPAGE_URL "https://github.com/MIT-SPARK/Kimera-RPGO" CACHE STRING "CMake project homepage URL" FORCE)
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)

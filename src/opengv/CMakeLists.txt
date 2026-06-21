@@ -1,5 +1,8 @@
-cmake_minimum_required(VERSION 3.1.3)
+cmake_minimum_required(VERSION 3.10)
 project(opengv VERSION 1.0 LANGUAGES CXX)
+set(CMAKE_PROJECT_COMPAT_VERSION "${PROJECT_VERSION}" CACHE STRING "CMake project compatibility version" FORCE)
+set(CMAKE_PROJECT_DESCRIPTION "OpenGV geometry library" CACHE STRING "CMake project description" FORCE)
+set(CMAKE_PROJECT_HOMEPAGE_URL "https://github.com/laurentkneip/opengv" CACHE STRING "CMake project homepage URL" FORCE)
 
 # Set the build type.  Options are:
 #
