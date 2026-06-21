@@ -175,6 +175,9 @@ add_library(kimera_vio::kimera_vio ALIAS kimera_vio)
 
 add_executable(stereoVIOEuroc ./examples/KimeraVIO.cpp)
 target_link_libraries(stereoVIOEuroc PUBLIC kimera_vio::kimera_vio)
+set(_kimera_vio_install_rpath "$ORIGIN;$ORIGIN/../lib")
+set_target_properties(${PROJECT_NAME} stereoVIOEuroc PROPERTIES
+  INSTALL_RPATH "${_kimera_vio_install_rpath}")
 
 ############################### TESTS ##########################################
 ### Add testing
@@ -320,6 +323,9 @@ else(EXPORT_KIMERA)
       # Perhaps use this, instead of installing include dir
       #PUBLIC_HEADER DESTINATION include
       INCLUDES DESTINATION include # We need this right?
+      RUNTIME DESTINATION bin
+  )
+  install(TARGETS stereoVIOEuroc
       RUNTIME DESTINATION bin
   )
   install(EXPORT kimera_vio-export

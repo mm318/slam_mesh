@@ -9,12 +9,14 @@ from apt.
 
 - `src/` - cloned source trees
 - `build/` - CMake build trees
-- `install/` - local install prefix for source-built libraries and headers
+- `install/` - local install prefix for source-built libraries, headers, and
+  `bin/stereoVIOEuroc`
 
-Set this before running binaries that need the locally installed libraries:
+The installed `install/bin/stereoVIOEuroc` executable has an install RPATH that
+points at `install/lib`, so it can be run directly:
 
 ```bash
-export LD_LIBRARY_PATH="$PWD/install/lib:${LD_LIBRARY_PATH:-}"
+./install/bin/stereoVIOEuroc --help
 ```
 
 For downstream CMake projects, use:
@@ -89,7 +91,19 @@ from apt rather than built from source.
 
 ## Build Commands
 
-All source-built projects were installed into the local `install/` prefix.
+The top-level CMake build drives every source dependency and installs artifacts
+into the local `install/` prefix. Only build type and per-project parallelism
+are intended to be set here:
+
+```bash
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DKIMERA_BUILD_PARALLEL=8
+cmake --build build
+```
+
+The project-specific commands below are the commands driven by the top-level
+build.
 
 ### GTSAM 4.2.1
 
@@ -173,17 +187,19 @@ The source builds completed and installed these primary artifacts:
 - `install/lib/libDBoW2.so`
 - `install/lib/libKimeraRPGO.so`
 - `install/lib/libkimera_vio.so`
-- `build/kimera-vio/stereoVIOEuroc`
+- `install/bin/stereoVIOEuroc`
 
 Smoke checks run:
 
 ```bash
-env LD_LIBRARY_PATH="$PWD/install/lib" ldd build/kimera-vio/stereoVIOEuroc
-env LD_LIBRARY_PATH="$PWD/install/lib" ./build/kimera-vio/stereoVIOEuroc --help
+ldd install/bin/stereoVIOEuroc
+readelf -d install/bin/stereoVIOEuroc | grep -E 'RPATH|RUNPATH'
+./install/bin/stereoVIOEuroc --help
 ```
 
 `ldd` resolves the local Kimera, GTSAM, Kimera-RPGO, and DBoW2 libraries from
-`install/lib`. The `--help` command loads the executable and prints the gflags
-help text, then exits with gflags' normal nonzero help status. Project test
-suites were not run; GTSAM tests and Kimera-VIO tests were disabled in the
-build configuration.
+`install/lib`. The installed executable has `RUNPATH` set to
+`$ORIGIN:$ORIGIN/../lib`, so no `LD_LIBRARY_PATH` is required. The `--help`
+command loads the executable and prints the gflags help text, then exits with
+gflags' normal nonzero help status. Project test suites were not run; GTSAM
+tests and Kimera-VIO tests were disabled in the build configuration.
