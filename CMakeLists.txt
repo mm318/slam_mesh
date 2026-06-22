@@ -28,6 +28,20 @@ set(_stack_common_cmake_args
   "-DCMAKE_SKIP_INSTALL_RPATH=OFF"
 )
 
+add_custom_target(kimera_runtime_assets
+  COMMAND
+    ${CMAKE_COMMAND}
+      "-DINSTALL_PREFIX=${_stack_install_prefix}"
+      "-DKIMERA_VIO_SOURCE_DIR=${CMAKE_SOURCE_DIR}/src/kimera-vio"
+      "-DDOWNLOAD_DIR=${CMAKE_BINARY_DIR}/downloads"
+      -P "${CMAKE_SOURCE_DIR}/cmake/InstallKimeraRuntimeAssets.cmake"
+  DEPENDS
+    "${CMAKE_SOURCE_DIR}/cmake/InstallKimeraRuntimeAssets.cmake"
+  COMMENT "Installing Kimera-VIO runtime assets"
+  VERBATIM
+  USES_TERMINAL
+)
+
 function(add_stack_project target source_dir binary_dir)
   cmake_parse_arguments(ARG "" "" "DEPENDS;CMAKE_ARGS" ${ARGN})
 
@@ -108,4 +122,6 @@ add_stack_project(kimera_vio_ep
 )
 
 add_custom_target(kimera-vio-stack ALL
-  DEPENDS kimera_vio_ep)
+  DEPENDS
+    kimera_vio_ep
+    kimera_runtime_assets)

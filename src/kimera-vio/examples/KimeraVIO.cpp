@@ -16,9 +16,13 @@
 #include <gflags/gflags.h>
 #include <glog/logging.h>
 
+#include <limits.h>
+#include <unistd.h>
+
 #include <chrono>
 #include <future>
 #include <memory>
+#include <string>
 #include <utility>
 
 #include "kimera-vio/dataprovider/EurocDataProvider.h"
@@ -39,8 +43,45 @@ DEFINE_string(
     params_folder_path,
     "../params/Euroc",
     "Path to the folder containing the yaml files with the VIO parameters.");
+DECLARE_string(vocabulary_path);
+DECLARE_string(dataset_path);
+
+namespace {
+
+std::string getExecutableDirectory() {
+  char executable_path[PATH_MAX];
+  const ssize_t length =
+      readlink("/proc/self/exe", executable_path, sizeof(executable_path) - 1);
+  if (length <= 0) {
+    return ".";
+  }
+
+  executable_path[length] = '\0';
+  const std::string path(executable_path);
+  const auto last_separator = path.find_last_of('/');
+  if (last_separator == std::string::npos) {
+    return ".";
+  }
+  return path.substr(0, last_separator);
+}
+
+std::string getPathRelativeToExecutable(const std::string& relative_path) {
+  return getExecutableDirectory() + "/" + relative_path;
+}
+
+void setInstalledAssetDefaults() {
+  FLAGS_params_folder_path = getPathRelativeToExecutable("../params/Euroc");
+  FLAGS_vocabulary_path =
+      getPathRelativeToExecutable("../vocabulary/ORBvoc.yml");
+  FLAGS_dataset_path =
+      getPathRelativeToExecutable("../datasets/Euroc/V1_01_easy");
+}
+
+}  // namespace
 
 int main(int argc, char* argv[]) {
+  setInstalledAssetDefaults();
+
   // Initialize Google's flags library.
   google::ParseCommandLineFlags(&argc, &argv, true);
   // Initialize Google's logging library.

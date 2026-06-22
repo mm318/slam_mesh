@@ -10,10 +10,21 @@ from apt.
 - `src/` - cloned source trees
 - `build/` - CMake build trees
 - `install/` - local install prefix for source-built libraries, headers, and
-  `bin/stereoVIOEuroc`
+  runtime assets
+- `install/bin/stereoVIOEuroc` - installed EuRoC stereo VIO executable
+- `install/params/` - installed Kimera-VIO parameter files
+- `install/datasets/Euroc/V1_01_easy` - target location for the downloaded and
+  yamelized EuRoC example dataset
 
 The installed `install/bin/stereoVIOEuroc` executable has an install RPATH that
-points at `install/lib`, so it can be run directly:
+points at `install/lib`, so it can be run directly. Its default asset paths are
+also resolved relative to the executable location:
+
+| Flag | Default path |
+| --- | --- |
+| `--params_folder_path` | `install/params/Euroc` |
+| `--vocabulary_path` | `install/vocabulary/ORBvoc.yml` |
+| `--dataset_path` | `install/datasets/Euroc/V1_01_easy` |
 
 ```bash
 ./install/bin/stereoVIOEuroc --help
@@ -172,10 +183,51 @@ cmake --build build/kimera-vio --parallel 8
 cmake --install build/kimera-vio
 ```
 
-The ORB vocabulary download was disabled to keep dependencies under the apt and
-requested-source constraints. For loop-closure runtime use, provide an
-`ORBvoc.yml` manually or reconfigure Kimera-VIO with
-`-DKIMERA_DOWNLOAD_VOCABULARY=ON` if downloading the vocabulary is acceptable.
+The top-level build installs Kimera-VIO runtime assets into `install/`: the
+`params/` tree is copied from `src/kimera-vio/params`, and the EuRoC Vicon Room
+1 bundle is downloaded from ETH Research Collection, verified, and extracted so
+`V1_01_easy` lands at `install/datasets/Euroc/V1_01_easy`. The extracted
+dataset is yamelized by the `kimera_runtime_assets` target. The ORB vocabulary
+download was disabled to keep Kimera-VIO's own configure step offline, so
+`install/vocabulary/ORBvoc.yml` is only copied if that file already exists in
+`src/kimera-vio/vocabulary`.
+
+## Running stereoVIOEuroc
+
+After the top-level build has completed, the installed executable can be run
+directly from this workspace:
+
+```bash
+./install/bin/stereoVIOEuroc --logtostderr=1 --log_prefix=0
+```
+
+That command uses the installed defaults:
+
+- `--params_folder_path=install/params/Euroc`
+- `--dataset_path=install/datasets/Euroc/V1_01_easy`
+- `--vocabulary_path=install/vocabulary/ORBvoc.yml`
+
+For a headless run without OpenCV visualization windows:
+
+```bash
+./install/bin/stereoVIOEuroc \
+  --visualize=0 \
+  --visualize_feature_tracks=0 \
+  --visualize_frontend_images=0 \
+  --save_frontend_images=0 \
+  --use_lcd=0 \
+  --logtostderr=1 \
+  --log_prefix=0
+```
+
+To run a different EuRoC dataset or parameter set, override the paths:
+
+```bash
+./install/bin/stereoVIOEuroc \
+  --dataset_path=/path/to/V1_02_medium \
+  --params_folder_path="$PWD/install/params/Euroc" \
+  --use_lcd=0
+```
 
 ## Verification
 
@@ -188,6 +240,8 @@ The source builds completed and installed these primary artifacts:
 - `install/lib/libKimeraRPGO.so`
 - `install/lib/libkimera_vio.so`
 - `install/bin/stereoVIOEuroc`
+- `install/params/Euroc/PipelineParams.yaml`
+- `install/datasets/Euroc/V1_01_easy/mav0/imu0/data.csv`
 
 Smoke checks run:
 
@@ -201,5 +255,7 @@ readelf -d install/bin/stereoVIOEuroc | grep -E 'RPATH|RUNPATH'
 `install/lib`. The installed executable has `RUNPATH` set to
 `$ORIGIN:$ORIGIN/../lib`, so no `LD_LIBRARY_PATH` is required. The `--help`
 command loads the executable and prints the gflags help text, then exits with
-gflags' normal nonzero help status. Project test suites were not run; GTSAM
+gflags' normal nonzero help status. Running the executable without arguments
+loads `install/params/Euroc` and expects
+`install/datasets/Euroc/V1_01_easy`. Project test suites were not run; GTSAM
 tests and Kimera-VIO tests were disabled in the build configuration.
