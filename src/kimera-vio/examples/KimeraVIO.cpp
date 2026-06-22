@@ -21,9 +21,11 @@
 
 #include <chrono>
 #include <future>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "kimera-vio/dataprovider/EurocDataProvider.h"
 #include "kimera-vio/dataprovider/KittiDataProvider.h"
@@ -77,10 +79,61 @@ void setInstalledAssetDefaults() {
       getPathRelativeToExecutable("../datasets/Euroc/V1_01_easy");
 }
 
+bool hasCommandLineFlag(const int argc, char* argv[], const std::string& name) {
+  const std::string long_name = "--" + name;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg(argv[i]);
+    if (arg == long_name || arg.rfind(long_name + "=", 0) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string getCommandLineStringFlag(const int argc,
+                                     char* argv[],
+                                     const std::string& name,
+                                     const std::string& fallback) {
+  const std::string long_name = "--" + name;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg(argv[i]);
+    if (arg.rfind(long_name + "=", 0) == 0) {
+      return arg.substr(long_name.size() + 1);
+    }
+    if (arg == long_name && i + 1 < argc) {
+      return argv[i + 1];
+    }
+  }
+  return fallback;
+}
+
+void readDefaultEurocFlagfilesIfNeeded(const int argc, char* argv[]) {
+  if (hasCommandLineFlag(argc, argv, "flagfile")) {
+    return;
+  }
+
+  const std::string params_folder = getCommandLineStringFlag(
+      argc, argv, "params_folder_path", FLAGS_params_folder_path);
+  const std::vector<std::string> flagfiles = {
+      "Mesher.flags",
+      "RegularVioBackend.flags",
+      "VioBackend.flags",
+      "Visualizer3D.flags",
+      "stereoVIOEuroc.flags"};
+  for (const std::string& flagfile : flagfiles) {
+    const std::string flagfile_path = params_folder + "/flags/" + flagfile;
+    if (!google::ReadFromFlagsFile(flagfile_path, argv[0], false)) {
+      std::cerr << "Warning: could not read default Kimera-VIO flagfile: "
+                << flagfile_path << std::endl;
+    }
+  }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
   setInstalledAssetDefaults();
+  readDefaultEurocFlagfilesIfNeeded(argc, argv);
 
   // Initialize Google's flags library.
   google::ParseCommandLineFlags(&argc, &argv, true);

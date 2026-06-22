@@ -85,6 +85,28 @@ DEFINE_int32(displayed_trajectory_length,
              "If -1 then all the trajectory is plotted.");
 
 namespace VIO {
+namespace {
+
+cv::Mat createMinimalRvizPointCloud(const PointsWithIdMap& points_with_id) {
+  if (points_with_id.empty()) {
+    return cv::Mat();
+  }
+
+  cv::Mat point_cloud(1, points_with_id.size(), CV_32FC3);
+  cv::Point3f* data = point_cloud.ptr<cv::Point3f>();
+  size_t i = 0;
+  for (const auto& id_point : points_with_id) {
+    const gtsam::Point3& point_3d = id_point.second;
+    data[i].x = static_cast<float>(point_3d.x());
+    data[i].y = static_cast<float>(point_3d.y());
+    data[i].z = static_cast<float>(point_3d.z());
+    ++i;
+  }
+
+  return point_cloud;
+}
+
+}  // namespace
 
 OpenCvVisualizer3D::OpenCvVisualizer3D(const VisualizationType& viz_type,
                                        const BackendType& backend_type)
@@ -105,6 +127,7 @@ VisualizerOutput::UniquePtr OpenCvVisualizer3D::spinOnce(
   }
 
   VisualizerOutput::UniquePtr output = std::make_unique<VisualizerOutput>();
+  output->minimal_rviz_data_ = std::make_shared<MinimalRvizRenderData>();
 
   // Ensure we have mesher output if the user requested mesh visualization
   // otherwise, switch to pointcloud visualization.
@@ -159,7 +182,15 @@ VisualizerOutput::UniquePtr OpenCvVisualizer3D::spinOnce(
 
       if (FLAGS_visualize_mesh) {
         VLOG(10) << "Visualize mesh.";
-        if (FLAGS_visualize_semantic_mesh) {
+        if (!mesh_3d_viz_props_prev.texture_.empty() &&
+            !mesh_3d_viz_props_prev.tcoords_.empty()) {
+          visualizeMesh3D(vertices_mesh_prev,
+                          cv::Mat(),
+                          polygons_mesh_prev,
+                          &output->widgets_,
+                          mesh_3d_viz_props_prev.tcoords_,
+                          mesh_3d_viz_props_prev.texture_);
+        } else if (FLAGS_visualize_semantic_mesh) {
           VLOG(10) << "Visualize Semantic mesh.";
           LOG_IF(WARNING, FLAGS_visualize_mesh_with_colored_polygon_clusters)
               << "Both gflags visualize_semantic_mesh and "
@@ -340,7 +371,17 @@ VisualizerOutput::UniquePtr OpenCvVisualizer3D::spinOnce(
                                                left_stereo_keyframe->img_,
                                                input.mesher_output_->mesh_2d_,
                                                input.mesher_output_->mesh_3d_)
-                                         : Mesh3DVizProperties()),
+                                         : Mesh3DVizProperties());
+      output->minimal_rviz_data_->mesh_vertices_ =
+          input.mesher_output_->vertices_mesh_.clone();
+      output->minimal_rviz_data_->mesh_polygons_ =
+          input.mesher_output_->polygons_mesh_.clone();
+      output->minimal_rviz_data_->mesh_colors_ =
+          mesh_3d_viz_props_prev.colors_.clone();
+      output->minimal_rviz_data_->mesh_tcoords_ =
+          mesh_3d_viz_props_prev.tcoords_.clone();
+      output->minimal_rviz_data_->mesh_texture_ =
+          mesh_3d_viz_props_prev.texture_.clone();
       VLOG(10) << "Finished mesh visualization.";
 
       break;
@@ -380,6 +421,13 @@ VisualizerOutput::UniquePtr OpenCvVisualizer3D::spinOnce(
           : *CHECK_NOTNULL(input.frontend_output_->getTrackingImage()),
       trajectory_poses_3d_.back(),
       &output->widgets_);
+  output->minimal_rviz_data_->point_cloud_ =
+      createMinimalRvizPointCloud(input.backend_output_->landmarks_with_id_map_);
+  output->minimal_rviz_data_->trajectory_poses_.assign(
+      trajectory_poses_3d_.begin(), trajectory_poses_3d_.end());
+  output->minimal_rviz_data_->camera_pose_ = trajectory_poses_3d_.back();
+  output->minimal_rviz_data_->camera_image_ =
+      CHECK_NOTNULL(input.frontend_output_->getTrackingImage())->clone();
   VLOG(10) << "Finished trajectory visualization.";
 
   // Visualize the factor-graph in 3D, this trajectory might be different

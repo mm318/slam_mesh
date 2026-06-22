@@ -67,6 +67,19 @@ struct DisplayInputBase {
 };
 typedef ThreadsafeQueue<DisplayInputBase::UniquePtr> DisplayQueue;
 
+struct MinimalRvizRenderData {
+  cv::Mat mesh_vertices_;
+  cv::Mat mesh_polygons_;
+  cv::Mat mesh_colors_;
+  cv::Mat mesh_tcoords_;
+  cv::Mat mesh_texture_;
+  cv::Mat point_cloud_;
+  cv::Mat point_colors_;
+  std::vector<cv::Affine3d> trajectory_poses_;
+  cv::Affine3d camera_pose_ = cv::Affine3d::Identity();
+  cv::Mat camera_image_;
+};
+
 struct VisualizerInput : public PipelinePayload {
   KIMERA_POINTER_TYPEDEFS(VisualizerInput);
   KIMERA_DELETE_COPY_CONSTRUCTORS(VisualizerInput);
@@ -101,13 +114,15 @@ struct VisualizerOutput : public DisplayInputBase {
         visualization_type_(VisualizationType::kNone),
         widgets_(),
         widget_ids_to_remove_(),
-        frustum_pose_(cv::Affine3d::Identity()) {}
+        frustum_pose_(cv::Affine3d::Identity()),
+        minimal_rviz_data_(nullptr) {}
   ~VisualizerOutput() = default;
 
   VisualizationType visualization_type_;
   WidgetsMap widgets_;
   WidgetIds widget_ids_to_remove_;
   cv::Affine3d frustum_pose_;
+  std::shared_ptr<MinimalRvizRenderData> minimal_rviz_data_;
 };
 
 }  // namespace VIO

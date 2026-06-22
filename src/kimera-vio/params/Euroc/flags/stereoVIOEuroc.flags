@@ -6,7 +6,7 @@
 
 # 2D Visualization
 --visualize_feature_predictions=false
---visualize_feature_tracks=true
+--visualize_feature_tracks=false
 
 # 3D Visualization
 --visualize=true
@@ -21,6 +21,7 @@
 --visualize_plane_label=false
 --visualize_semantic_mesh=false
 --visualize_mesh_in_frustum=false
+--texturize_3d_mesh=true
 #--visualize_load_mesh_filename=/home/tonirv/datasets/euroc/V1_01_easy/mav0/pointcloud0/data.ply
 # Type of 3D Visualization:
 # 0: mesh 3d

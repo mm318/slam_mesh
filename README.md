@@ -70,7 +70,10 @@ sudo apt-get install -y --no-install-recommends \
   libopencv-contrib-dev \
   libgflags-dev \
   libgoogle-glog-dev \
-  libeigen3-dev
+  libeigen3-dev \
+  qtbase5-dev \
+  libqt5opengl5-dev \
+  libogre-1.12-dev
 ```
 
 Top-level apt package versions recorded after installation:
@@ -89,10 +92,13 @@ Top-level apt package versions recorded after installation:
 | `libjpeg-dev` | `8c-2ubuntu12` |
 | `libopencv-contrib-dev` | `4.10.0+dfsg-7ubuntu5` |
 | `libopencv-dev` | `4.10.0+dfsg-7ubuntu5` |
+| `libogre-1.12-dev` | `1.12.10+dfsg2-9` |
 | `libpng-dev` | `1.6.57-1` |
+| `libqt5opengl5-dev` | `5.15.18+dfsg-1ubuntu1` |
 | `libtbb-dev` | `2022.3.0-2` |
 | `libtiff-dev` | `4.7.0-3ubuntu4` |
 | `libvtk9-dev` | `9.5.2+dfsg4-3ubuntu1` |
+| `qtbase5-dev` | `5.15.18+dfsg-1ubuntu1` |
 | `pkg-config` | `2.5.1-4` |
 | `unzip` | `6.0-29ubuntu1` |
 
@@ -195,7 +201,9 @@ download was disabled to keep Kimera-VIO's own configure step offline, so
 ## Running stereoVIOEuroc
 
 After the top-level build has completed, the installed executable can be run
-directly from this workspace:
+directly from this workspace. It opens the `MinimalRvizDisplay` Ogre viewer,
+loads the installed EuRoC flagfiles automatically, and runs against the
+installed `V1_01_easy` dataset:
 
 ```bash
 ./install/bin/stereoVIOEuroc --logtostderr=1 --log_prefix=0
@@ -207,7 +215,25 @@ That command uses the installed defaults:
 - `--dataset_path=install/datasets/Euroc/V1_01_easy`
 - `--vocabulary_path=install/vocabulary/ORBvoc.yml`
 
-For a headless run without OpenCV visualization windows:
+The viewer selection is in `install/params/Euroc/PipelineParams.yaml`:
+
+```yaml
+display_type: 2
+```
+
+`display_type: 2` selects `MinimalRvizDisplay`, a non-ROS Ogre backend inspired
+by the RViz mesh display style. It renders the camera trajectory, current camera
+frustum, landmark cloud, textured mesh, grid, and axes in one scene. If any
+`--flagfile` is passed explicitly, the executable does not auto-load the
+installed EuRoC flagfiles; pass the flagfiles you want in that case.
+
+For a bounded smoke run with the same visualization path:
+
+```bash
+./install/bin/stereoVIOEuroc --logtostderr=1 --log_prefix=0 --final_k=120
+```
+
+For a headless run without any visualization window:
 
 ```bash
 ./install/bin/stereoVIOEuroc \
@@ -249,6 +275,10 @@ Smoke checks run:
 ldd install/bin/stereoVIOEuroc
 readelf -d install/bin/stereoVIOEuroc | grep -E 'RPATH|RUNPATH'
 ./install/bin/stereoVIOEuroc --help
+xvfb-run -a ./install/bin/stereoVIOEuroc \
+  --logtostderr=1 --log_prefix=0 --final_k=120
+xvfb-run -a ./install/bin/stereoVIOEuroc \
+  --logtostderr=1 --log_prefix=0 --final_k=900
 ```
 
 `ldd` resolves the local Kimera, GTSAM, Kimera-RPGO, and DBoW2 libraries from
@@ -257,5 +287,7 @@ readelf -d install/bin/stereoVIOEuroc | grep -E 'RPATH|RUNPATH'
 command loads the executable and prints the gflags help text, then exits with
 gflags' normal nonzero help status. Running the executable without arguments
 loads `install/params/Euroc` and expects
-`install/datasets/Euroc/V1_01_easy`. Project test suites were not run; GTSAM
-tests and Kimera-VIO tests were disabled in the build configuration.
+`install/datasets/Euroc/V1_01_easy`. The bounded `stereoVIOEuroc` smoke runs
+completed successfully under Xvfb with the `MinimalRvizDisplay` Ogre backend.
+Project test suites were not run; GTSAM tests and Kimera-VIO tests were
+disabled in the build configuration.

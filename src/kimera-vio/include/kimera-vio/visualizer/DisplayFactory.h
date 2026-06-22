@@ -19,6 +19,7 @@
 #include "kimera-vio/utils/Macros.h"
 #include "kimera-vio/visualizer/Display.h"
 #include "kimera-vio/visualizer/DisplayParams.h"
+#include "kimera-vio/visualizer/MinimalRvizDisplay.h"
 #include "kimera-vio/visualizer/OpenCvDisplay.h"
 #ifdef Pangolin_FOUND
 #include "kimera-vio/visualizer/PangolinDisplay.h"
@@ -50,10 +51,14 @@ class DisplayFactory {
       case DisplayType::kOpenCV: {
         return std::make_unique<OpenCv3dDisplay>(args...);
       }
+      case DisplayType::kMinimalRviz: {
+        return std::make_unique<MinimalRvizDisplay>(args...);
+      }
       default: {
         LOG(FATAL) << "Requested display type is not supported.\n"
                    << "Currently supported display types:\n"
                    << "0: OpenCV 3D viz\n 1: Pangolin (not supported yet)\n"
+                   << " 2: MinimalRvizDisplay\n"
                    << " but requested display: "
                    << VIO::to_underlying(display_type);
         return nullptr;

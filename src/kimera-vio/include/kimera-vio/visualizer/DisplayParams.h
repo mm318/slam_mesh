@@ -25,7 +25,7 @@ namespace VIO {
 /**
  * @brief The DisplayType enum: enumerates the types of supported renderers.
  */
-enum class DisplayType { kOpenCV = 0, kPangolin = 1 };
+enum class DisplayType { kOpenCV = 0, kPangolin = 1, kMinimalRviz = 2 };
 
 /*
  * Class describing display parameters.

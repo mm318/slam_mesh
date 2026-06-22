@@ -34,6 +34,9 @@ find_package(opengv REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(DBoW2 REQUIRED)
 find_package(KimeraRPGO REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(OGRE REQUIRED IMPORTED_TARGET OGRE)
+pkg_get_variable(OGRE_PLUGIN_DIR OGRE plugindir)
 # Pangolin is optional
 find_package(Pangolin QUIET)
 
@@ -127,6 +130,8 @@ add_subdirectory(src/visualizer)
 target_link_libraries(${PROJECT_NAME}
   PRIVATE
     KimeraRPGO
+    PkgConfig::OGRE
+    OgreBites
     triangle::triangle
   PUBLIC
     ${OpenCV_LIBRARIES}
@@ -164,6 +169,10 @@ else(Pangolin_FOUND)
 endif(Pangolin_FOUND)
 
 target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wno-unused-parameter -pipe)
+target_compile_definitions(${PROJECT_NAME}
+  PRIVATE
+    KIMERA_OGRE_PLUGIN_DIR="${OGRE_PLUGIN_DIR}"
+)
 
 # We would just need to say cxx_std_11 if we were using cmake 3.8
 target_compile_features(${PROJECT_NAME} PUBLIC

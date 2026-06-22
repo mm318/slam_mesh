@@ -165,10 +165,14 @@ bool VioParams::parseYAML(const std::string&) {
       display_params_ = std::make_shared<DisplayParams>();
       break;
     }
+    case DisplayType::kMinimalRviz: {
+      display_params_ = std::make_shared<DisplayParams>();
+      break;
+    }
     default: {
       LOG(FATAL) << "Unrecognized display type: "
                  << static_cast<int>(display_type_) << "."
-                 << " 0: OpenCV, 1: Pangolin.";
+                 << " 0: OpenCV, 1: Pangolin, 2: MinimalRvizDisplay.";
     }
   }
   CHECK(display_params_);
