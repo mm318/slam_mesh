@@ -57,6 +57,10 @@ class MinimalRvizDisplay final : public DisplayBase {
   void updateTrajectory(const MinimalRvizRenderData& render_data);
   void updateCameraFrustum(const MinimalRvizRenderData& render_data);
   void updateCameraView(const MinimalRvizRenderData& render_data);
+  void updateCameraInset(const MinimalRvizRenderData& render_data);
+  void applyCameraView();
+  void panCameraTarget(double right_delta, double up_delta);
+  void handleViewerInput();
   void createStaticScene();
   void updateTexture(const MinimalRvizRenderData& render_data);
 
@@ -65,20 +69,39 @@ class MinimalRvizDisplay final : public DisplayBase {
   bool initialized_;
   bool initialization_failed_;
   bool static_scene_created_;
+  bool camera_view_initialized_;
+  double view_target_x_;
+  double view_target_y_;
+  double view_target_z_;
+  double view_distance_;
+  double view_yaw_;
+  double view_pitch_;
+  bool mouse_dragging_;
+  unsigned int mouse_drag_button_;
+  int last_mouse_x_;
+  int last_mouse_y_;
 
   std::unique_ptr<Ogre::Root> root_;
   Ogre::RenderWindow* render_window_;
   Ogre::SceneManager* scene_manager_;
+  Ogre::SceneManager* inset_scene_manager_;
   Ogre::Camera* camera_;
+  Ogre::Camera* inset_camera_;
   Ogre::Light* light_;
   Ogre::ManualObject* mesh_object_;
+  Ogre::ManualObject* mesh_wire_object_;
   Ogre::ManualObject* point_cloud_object_;
   Ogre::ManualObject* trajectory_object_;
   Ogre::ManualObject* frustum_object_;
   Ogre::ManualObject* axes_object_;
+  Ogre::ManualObject* ground_plane_object_;
   Ogre::ManualObject* grid_object_;
+  Ogre::ManualObject* inset_object_;
 
   cv::Mat texture_cache_;
+  cv::Mat inset_texture_cache_;
+  void* x_display_;
+  unsigned long x_window_;
 };
 
 }  // namespace VIO

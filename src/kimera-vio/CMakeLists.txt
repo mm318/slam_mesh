@@ -37,6 +37,7 @@ find_package(KimeraRPGO REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(OGRE REQUIRED IMPORTED_TARGET OGRE)
 pkg_get_variable(OGRE_PLUGIN_DIR OGRE plugindir)
+find_package(X11 QUIET)
 # Pangolin is optional
 find_package(Pangolin QUIET)
 
@@ -167,6 +168,12 @@ if(Pangolin_FOUND)
 else(Pangolin_FOUND)
   message(STATUS "Pangolin not found.")
 endif(Pangolin_FOUND)
+
+if(X11_FOUND)
+  target_link_libraries(${PROJECT_NAME} PRIVATE ${X11_LIBRARIES})
+  target_include_directories(${PROJECT_NAME} PRIVATE ${X11_INCLUDE_DIR})
+  target_compile_definitions(${PROJECT_NAME} PRIVATE KIMERA_HAVE_X11=1)
+endif(X11_FOUND)
 
 target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wno-unused-parameter -pipe)
 target_compile_definitions(${PROJECT_NAME}

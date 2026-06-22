@@ -106,6 +106,33 @@ cv::Mat createMinimalRvizPointCloud(const PointsWithIdMap& points_with_id) {
   return point_cloud;
 }
 
+cv::Mat createMinimalRvizCameraInset(
+    const Frame& ref_frame,
+    const std::vector<cv::Vec6f>& triangulation_2d) {
+  cv::Mat inset_image = ref_frame.img_.clone();
+  if (inset_image.empty()) {
+    return inset_image;
+  }
+
+  if (inset_image.channels() == 1) {
+    cv::cvtColor(inset_image, inset_image, cv::COLOR_GRAY2BGR);
+  } else if (inset_image.channels() == 4) {
+    cv::cvtColor(inset_image, inset_image, cv::COLOR_BGRA2BGR);
+  }
+
+  static const cv::Scalar kMeshLineColor(0, 255, 0);
+  for (const cv::Vec6f& triangle : triangulation_2d) {
+    const cv::Point p0(cvRound(triangle[0]), cvRound(triangle[1]));
+    const cv::Point p1(cvRound(triangle[2]), cvRound(triangle[3]));
+    const cv::Point p2(cvRound(triangle[4]), cvRound(triangle[5]));
+    cv::line(inset_image, p0, p1, kMeshLineColor, 1, cv::LINE_AA, 0);
+    cv::line(inset_image, p1, p2, kMeshLineColor, 1, cv::LINE_AA, 0);
+    cv::line(inset_image, p2, p0, kMeshLineColor, 1, cv::LINE_AA, 0);
+  }
+
+  return inset_image;
+}
+
 }  // namespace
 
 OpenCvVisualizer3D::OpenCvVisualizer3D(const VisualizationType& viz_type,
@@ -382,6 +409,9 @@ VisualizerOutput::UniquePtr OpenCvVisualizer3D::spinOnce(
           mesh_3d_viz_props_prev.tcoords_.clone();
       output->minimal_rviz_data_->mesh_texture_ =
           mesh_3d_viz_props_prev.texture_.clone();
+      output->minimal_rviz_data_->camera_image_ =
+          createMinimalRvizCameraInset(*left_stereo_keyframe,
+                                       input.mesher_output_->mesh_2d_for_viz_);
       VLOG(10) << "Finished mesh visualization.";
 
       break;
@@ -426,8 +456,10 @@ VisualizerOutput::UniquePtr OpenCvVisualizer3D::spinOnce(
   output->minimal_rviz_data_->trajectory_poses_.assign(
       trajectory_poses_3d_.begin(), trajectory_poses_3d_.end());
   output->minimal_rviz_data_->camera_pose_ = trajectory_poses_3d_.back();
-  output->minimal_rviz_data_->camera_image_ =
-      CHECK_NOTNULL(input.frontend_output_->getTrackingImage())->clone();
+  if (output->minimal_rviz_data_->camera_image_.empty()) {
+    output->minimal_rviz_data_->camera_image_ =
+        CHECK_NOTNULL(input.frontend_output_->getTrackingImage())->clone();
+  }
   VLOG(10) << "Finished trajectory visualization.";
 
   // Visualize the factor-graph in 3D, this trajectory might be different

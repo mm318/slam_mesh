@@ -56,6 +56,7 @@ sudo apt-get install -y --no-install-recommends \
   apt-utils \
   cmake \
   build-essential \
+  imagemagick \
   unzip \
   pkg-config \
   libjpeg-dev \
@@ -84,6 +85,7 @@ Top-level apt package versions recorded after installation:
 | `build-essential` | `12.12ubuntu2` |
 | `cmake` | `4.2.3-2ubuntu2` |
 | `gfortran` | `4:15.2.0-5ubuntu1` |
+| `imagemagick` | `8:7.1.2.18+dfsg1-1` |
 | `libboost-all-dev` | `1.90.0.1ubuntu3` |
 | `libeigen3-dev` | `3.4.0-5` |
 | `libgflags-dev` | `2.2.2-3` |
@@ -223,9 +225,11 @@ display_type: 2
 
 `display_type: 2` selects `MinimalRvizDisplay`, a non-ROS Ogre backend inspired
 by the RViz mesh display style. It renders the camera trajectory, current camera
-frustum, landmark cloud, textured mesh, grid, and axes in one scene. If any
-`--flagfile` is passed explicitly, the executable does not auto-load the
-installed EuRoC flagfiles; pass the flagfiles you want in that case.
+frustum and pose axes, green landmark cloud, grayscale textured mesh with dark
+wireframe, `z=0` grid plane, origin axes, and a lower-right camera inset with the
+green 2D mesh wireframe overlaid on the camera image. If any `--flagfile` is
+passed explicitly, the executable does not auto-load the installed EuRoC
+flagfiles; pass the flagfiles you want in that case.
 
 For a bounded smoke run with the same visualization path:
 
