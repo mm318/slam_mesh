@@ -226,15 +226,22 @@ MesherOutput::UniquePtr Mesher::spinOnce(const MesherInput& input) {
       // These are more or less
       // the same info as mesh_2d_
       &(mesher_output_payload->mesh_2d_for_viz_));
-  // Serialize 2D/3D Mesh if requested
-  if (serialize_meshes_) {
-    LOG_FIRST_N(WARNING, 1) << "Mesh serialization enabled.";
-    serializeMeshes();
-  }
   // TODO(Toni): remove these calls, since all info is in mesh_3d_...
   getVerticesMesh(&(mesher_output_payload->vertices_mesh_));
   getPolygonsMesh(&(mesher_output_payload->polygons_mesh_));
   mesher_output_payload->mesh_3d_ = mesh_3d_;
+  // Serialize 2D/3D Mesh if requested.
+  if (serialize_meshes_) {
+    LOG_FIRST_N(WARNING, 1) << "Mesh serialization enabled.";
+    if (mesher_output_payload->mesh_3d_.getNumberOfPolygons() > 0u &&
+        mesher_output_payload->mesh_2d_.getNumberOfPolygons() > 0u) {
+      mesher_logger_->serializeMesh(mesher_output_payload->mesh_3d_, "mesh_3d");
+      mesher_logger_->serializeMesh(mesher_output_payload->mesh_2d_, "mesh_2d");
+    } else {
+      LOG_FIRST_N(WARNING, 1)
+          << "Skipping mesh serialization until the 2D/3D meshes are non-empty.";
+    }
+  }
   return mesher_output_payload;
 }
 

@@ -526,7 +526,6 @@ void Mesh<VertexPositionType>::save(const std::string& filepath) const {
   fs << "polygons_mesh" << polygons_mesh_;
   fs << "adjacency_matrix" << adjacency_matrix_;
   fs << "polygon_dimension" << static_cast<int>(polygon_dimension_);
-  fs << "}";
 }
 
 template <typename VertexPositionType>
