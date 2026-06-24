@@ -210,7 +210,8 @@ RgbdImuPipeline::RgbdImuPipeline(const VioParams& params,
         FLAGS_use_lcd,
         visualizer ? std::move(visualizer)
                    : VisualizerFactory::createVisualizer(
-                         VisualizerType::OpenCV,
+                         VisualizerFactory::visualizerTypeForDisplay(
+                             params.display_params_->display_type_),
                          static_cast<VisualizationType>(FLAGS_viz_type),
                          static_cast<BackendType>(params.backend_type_)));
 

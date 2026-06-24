@@ -18,6 +18,7 @@
 
 #include "kimera-vio/backend/VioBackend-definitions.h"
 #include "kimera-vio/utils/Macros.h"
+#include "kimera-vio/visualizer/DisplayParams.h"
 #include "kimera-vio/visualizer/Visualizer3D-definitions.h"
 #include "kimera-vio/visualizer/Visualizer3D.h"
 
@@ -34,6 +35,11 @@ class VisualizerFactory {
       const VisualizerType visualizer_type,
       const VisualizationType& viz_type,
       const BackendType& backend_type);
+
+  //! Map a display backend to the visualizer that produces its render data.
+  //! Keeps the visualizer/display pairing in a single place.
+  static VisualizerType visualizerTypeForDisplay(
+      const DisplayType& display_type);
 };
 
 }  // namespace VIO

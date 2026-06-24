@@ -5,6 +5,7 @@ target_sources(kimera_vio PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/Visualizer3DFactory.h"
   "${CMAKE_CURRENT_LIST_DIR}/Visualizer3D.h"
   "${CMAKE_CURRENT_LIST_DIR}/OpenCvVisualizer3D.h"
+  "${CMAKE_CURRENT_LIST_DIR}/MinimalRvizVisualizer3D.h"
   "${CMAKE_CURRENT_LIST_DIR}/DisplayParams.h"
   "${CMAKE_CURRENT_LIST_DIR}/Display-definitions.h"
   "${CMAKE_CURRENT_LIST_DIR}/DisplayModule.h"

@@ -205,7 +205,8 @@ MonoImuPipeline::MonoImuPipeline(const VioParams& params,
         // Use given visualizer if any
         visualizer ? std::move(visualizer)
                    : VisualizerFactory::createVisualizer(
-                         VisualizerType::OpenCV,
+                         VisualizerFactory::visualizerTypeForDisplay(
+                             params.display_params_->display_type_),
                          // TODO(Toni): bundle these three params in
                          // VisualizerParams...
                          // NOTE: use kNone or kPointCloud for now because

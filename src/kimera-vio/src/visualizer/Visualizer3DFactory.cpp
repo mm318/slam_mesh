@@ -13,6 +13,7 @@
  */
 
 #include "kimera-vio/visualizer/Visualizer3DFactory.h"
+#include "kimera-vio/visualizer/MinimalRvizVisualizer3D.h"
 #include "kimera-vio/visualizer/OpenCvVisualizer3D.h"
 
 namespace VIO {
@@ -25,13 +26,29 @@ Visualizer3D::UniquePtr VisualizerFactory::createVisualizer(
     case VisualizerType::OpenCV: {
       return std::make_unique<OpenCvVisualizer3D>(viz_type, backend_type);
     }
+    case VisualizerType::MinimalRviz: {
+      return std::make_unique<MinimalRvizVisualizer3D>(viz_type, backend_type);
+    }
     default: {
       LOG(FATAL) << "Requested visualizer type is not supported.\n"
                  << "Currently supported visualizer types:\n"
-                 << "0: OpenCV 3D viz\n 1: Pangolin (not supported yet)\n"
+                 << "0: OpenCV 3D viz\n 1: MinimalRviz\n"
                  << " but requested visualizer: "
                  << static_cast<int>(visualizer_type);
+      return nullptr;
     }
+  }
+}
+
+VisualizerType VisualizerFactory::visualizerTypeForDisplay(
+    const DisplayType& display_type) {
+  switch (display_type) {
+    case DisplayType::kMinimalRviz:
+      return VisualizerType::MinimalRviz;
+    case DisplayType::kOpenCV:
+    case DisplayType::kPangolin:
+    default:
+      return VisualizerType::OpenCV;
   }
 }
 

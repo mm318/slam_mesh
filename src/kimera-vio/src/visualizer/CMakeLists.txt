@@ -5,6 +5,7 @@ target_sources(kimera_vio
     "${CMAKE_CURRENT_LIST_DIR}/Visualizer3DModule.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/Visualizer3DFactory.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/OpenCvVisualizer3D.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/MinimalRvizVisualizer3D.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/OpenCvDisplay.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/MinimalRvizDisplay.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/OpenCvDisplayParams.cpp"

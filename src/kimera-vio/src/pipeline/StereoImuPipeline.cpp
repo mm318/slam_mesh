@@ -206,7 +206,8 @@ StereoImuPipeline::StereoImuPipeline(const VioParams& params,
         // Use given visualizer if any
         visualizer ? std::move(visualizer)
                    : VisualizerFactory::createVisualizer(
-                         VisualizerType::OpenCV,
+                         VisualizerFactory::visualizerTypeForDisplay(
+                             params.display_params_->display_type_),
                          // TODO(Toni): bundle these three params in
                          // VisualizerParams...
                          static_cast<VisualizationType>(FLAGS_viz_type),

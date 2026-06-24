@@ -515,14 +515,14 @@ void MinimalRvizDisplay::spinOnce(DisplayInputBase::UniquePtr&& display_input) {
     return;
   }
 
-  VisualizerOutput::UniquePtr viz_output =
-      castUnique<VisualizerOutput>(std::move(display_input));
-  if (!viz_output || !viz_output->minimal_rviz_data_) {
+  RvizVisualizerOutput::UniquePtr viz_output =
+      castUnique<RvizVisualizerOutput>(std::move(display_input));
+  if (!viz_output) {
     root_->renderOneFrame();
     return;
   }
 
-  render(*viz_output->minimal_rviz_data_);
+  render(viz_output->render_data_);
 }
 
 bool MinimalRvizDisplay::initialize() {

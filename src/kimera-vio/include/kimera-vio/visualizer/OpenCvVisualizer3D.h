@@ -61,37 +61,15 @@ class OpenCvVisualizer3D : public Visualizer3D {
   virtual ~OpenCvVisualizer3D();
 
   /**
-   * @brief registerMesh3dVizProperties (Legacy) this was used to paint the
-   * mesh with semantic labels if sent by third-party.
-   * @param cb callback
-   */
-  inline void registerMesh3dVizProperties(
-      Mesh3dVizPropertiesSetterCallback cb) {
-    mesh3d_viz_properties_callback_ = cb;
-  }
-
-  /**
    * \brief Returns true if visualization is ready, false otherwise.
    * The actual visualization must be done in the main thread, and as such,
    * it is not done here to separate visualization preparation from display.
    */
-  VisualizerOutput::UniquePtr spinOnce(const VisualizerInput& input) override;
+  DisplayInputBase::UniquePtr spinOnce(const VisualizerInput& input) override;
 
  public:
   // Visualization calls are public in case the user wants to manually visualize
   // things, instead of running spinOnce and do it automatically.
-
-  static Mesh3DVizProperties texturizeMesh3D(const Timestamp& image_timestamp,
-                                             const cv::Mat& texture_image,
-                                             const Mesh2D& mesh_2d,
-                                             const Mesh3D& mesh_3d);
-
-  /**
-   * @brief addPoseToTrajectory Add pose to the previous trajectory.
-   * @param current_pose_gtsam Pose to be added
-   * @param img Optional img to be displayed at the pose's frustum.
-   */
-  void addPoseToTrajectory(const cv::Affine3d& pose);
 
   /**
    * @brief visualizeTrajectory3D
@@ -404,12 +382,6 @@ class OpenCvVisualizer3D : public Visualizer3D {
 
   //! Intrinsics of the camera frustum used for visualization.
   const cv::Matx33d K_ = {458.0, 0.0, 360.0, 0.0, 458.0, 240.0, 0.0, 0.0, 1.0};
-
-  //! Callbacks.
-  //! Mesh 3d visualization properties setter callback.
-  Mesh3dVizPropertiesSetterCallback mesh3d_viz_properties_callback_;
-
-  std::deque<cv::Affine3d> trajectory_poses_3d_;
 
   std::map<PlaneId, LineNr> plane_to_line_nr_map_;
   PlaneIdMap plane_id_map_;

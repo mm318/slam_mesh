@@ -32,7 +32,9 @@ namespace VIO {
 
 enum class VisualizerType {
   //! OpenCV 3D viz, uses VTK underneath the hood.
-  OpenCV = 0u
+  OpenCV = 0u,
+  //! Minimal RViz-like Ogre renderer (paired with MinimalRvizDisplay).
+  MinimalRviz = 1u
 };
 
 enum class VisualizationType {
@@ -114,15 +116,26 @@ struct VisualizerOutput : public DisplayInputBase {
         visualization_type_(VisualizationType::kNone),
         widgets_(),
         widget_ids_to_remove_(),
-        frustum_pose_(cv::Affine3d::Identity()),
-        minimal_rviz_data_(nullptr) {}
+        frustum_pose_(cv::Affine3d::Identity()) {}
   ~VisualizerOutput() = default;
 
   VisualizationType visualization_type_;
   WidgetsMap widgets_;
   WidgetIds widget_ids_to_remove_;
   cv::Affine3d frustum_pose_;
-  std::shared_ptr<MinimalRvizRenderData> minimal_rviz_data_;
+};
+
+//! Display input produced by MinimalRvizVisualizer3D and consumed by
+//! MinimalRvizDisplay. Carries only the Ogre render data, keeping the
+//! RViz-like rendering path fully decoupled from the OpenCV viz path.
+struct RvizVisualizerOutput : public DisplayInputBase {
+  KIMERA_POINTER_TYPEDEFS(RvizVisualizerOutput);
+  KIMERA_DELETE_COPY_CONSTRUCTORS(RvizVisualizerOutput);
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  RvizVisualizerOutput() : DisplayInputBase(), render_data_() {}
+  ~RvizVisualizerOutput() = default;
+
+  MinimalRvizRenderData render_data_;
 };
 
 }  // namespace VIO
