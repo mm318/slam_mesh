@@ -106,9 +106,59 @@ cv::Mat createMinimalRvizPointCloud(const PointsWithIdMap& points_with_id) {
   return point_cloud;
 }
 
+std::vector<cv::Vec6f> mesh2dToTriangleList(const Mesh2D& mesh_2d) {
+  std::vector<cv::Vec6f> triangles;
+  triangles.reserve(mesh_2d.getNumberOfPolygons());
+  Mesh2D::Polygon polygon;
+  for (size_t polygon_index = 0; polygon_index < mesh_2d.getNumberOfPolygons();
+       ++polygon_index) {
+    if (!mesh_2d.getPolygon(polygon_index, &polygon) || polygon.size() != 3u) {
+      continue;
+    }
+
+    const auto& p0 = polygon.at(0).getVertexPosition();
+    const auto& p1 = polygon.at(1).getVertexPosition();
+    const auto& p2 = polygon.at(2).getVertexPosition();
+    triangles.emplace_back(
+        p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+  }
+  return triangles;
+}
+
+Mesh3D buildMesh3dFromMesh2d(const Mesh2D& mesh_2d, const Mesh3D& mesh_3d) {
+  Mesh3D matched_mesh(3);
+  Mesh2D::Polygon polygon_2d;
+  Mesh3D::Polygon polygon_3d;
+  polygon_3d.resize(3);
+  for (size_t polygon_index = 0; polygon_index < mesh_2d.getNumberOfPolygons();
+       ++polygon_index) {
+    if (!mesh_2d.getPolygon(polygon_index, &polygon_2d) ||
+        polygon_2d.size() != 3u) {
+      continue;
+    }
+
+    bool valid_polygon = true;
+    for (size_t vertex_index = 0; vertex_index < polygon_2d.size();
+         ++vertex_index) {
+      if (!mesh_3d.getVertex(
+              polygon_2d.at(vertex_index).getLmkId(),
+              &polygon_3d.at(vertex_index),
+              nullptr)) {
+        valid_polygon = false;
+        break;
+      }
+    }
+
+    if (valid_polygon) {
+      matched_mesh.addPolygonToMesh(polygon_3d);
+    }
+  }
+  return matched_mesh;
+}
+
 cv::Mat createMinimalRvizCameraInset(
     const Frame& ref_frame,
-    const std::vector<cv::Vec6f>& triangulation_2d) {
+    const Mesh2D& mesh_2d) {
   cv::Mat inset_image = ref_frame.img_.clone();
   if (inset_image.empty()) {
     return inset_image;
@@ -121,7 +171,7 @@ cv::Mat createMinimalRvizCameraInset(
   }
 
   static const cv::Scalar kMeshLineColor(0, 255, 0);
-  for (const cv::Vec6f& triangle : triangulation_2d) {
+  for (const cv::Vec6f& triangle : mesh2dToTriangleList(mesh_2d)) {
     const cv::Point p0(cvRound(triangle[0]), cvRound(triangle[1]));
     const cv::Point p1(cvRound(triangle[2]), cvRound(triangle[3]));
     const cv::Point p2(cvRound(triangle[4]), cvRound(triangle[5]));
@@ -399,19 +449,35 @@ VisualizerOutput::UniquePtr OpenCvVisualizer3D::spinOnce(
                                                input.mesher_output_->mesh_2d_,
                                                input.mesher_output_->mesh_3d_)
                                          : Mesh3DVizProperties());
-      output->minimal_rviz_data_->mesh_vertices_ =
-          input.mesher_output_->vertices_mesh_.clone();
-      output->minimal_rviz_data_->mesh_polygons_ =
-          input.mesher_output_->polygons_mesh_.clone();
+      const Mesh3D minimal_rviz_mesh =
+          buildMesh3dFromMesh2d(input.mesher_output_->mesh_2d_,
+                                input.mesher_output_->mesh_3d_);
+      const Mesh3DVizProperties minimal_rviz_mesh_viz_props =
+          mesh3d_viz_properties_callback_
+              ? mesh3d_viz_properties_callback_(
+                    left_stereo_keyframe->timestamp_,
+                    left_stereo_keyframe->img_,
+                    input.mesher_output_->mesh_2d_,
+                    minimal_rviz_mesh)
+              : (FLAGS_texturize_3d_mesh ? OpenCvVisualizer3D::texturizeMesh3D(
+                                               left_stereo_keyframe->timestamp_,
+                                               left_stereo_keyframe->img_,
+                                               input.mesher_output_->mesh_2d_,
+                                               minimal_rviz_mesh)
+                                         : Mesh3DVizProperties());
+      minimal_rviz_mesh.getVerticesMeshToMat(
+          &output->minimal_rviz_data_->mesh_vertices_);
+      minimal_rviz_mesh.getPolygonsMeshToMat(
+          &output->minimal_rviz_data_->mesh_polygons_);
       output->minimal_rviz_data_->mesh_colors_ =
-          mesh_3d_viz_props_prev.colors_.clone();
+          minimal_rviz_mesh_viz_props.colors_.clone();
       output->minimal_rviz_data_->mesh_tcoords_ =
-          mesh_3d_viz_props_prev.tcoords_.clone();
+          minimal_rviz_mesh_viz_props.tcoords_.clone();
       output->minimal_rviz_data_->mesh_texture_ =
-          mesh_3d_viz_props_prev.texture_.clone();
+          minimal_rviz_mesh_viz_props.texture_.clone();
       output->minimal_rviz_data_->camera_image_ =
           createMinimalRvizCameraInset(*left_stereo_keyframe,
-                                       input.mesher_output_->mesh_2d_for_viz_);
+                                       input.mesher_output_->mesh_2d_);
       VLOG(10) << "Finished mesh visualization.";
 
       break;

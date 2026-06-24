@@ -46,7 +46,6 @@
 #include <limits>
 #include <opencv2/imgproc.hpp>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "kimera-vio/common/vio_types.h"
@@ -179,12 +178,6 @@ bool getClampedTextureCoord(const cv::Mat& texture_coords,
     return false;
   }
 
-  constexpr double kTextureCoordSlack = 0.01;
-  if (*u < -kTextureCoordSlack || *u > 1.0 + kTextureCoordSlack ||
-      *v < -kTextureCoordSlack || *v > 1.0 + kTextureCoordSlack) {
-    return false;
-  }
-
   *u = std::clamp(*u, 0.0, 1.0);
   *v = std::clamp(*v, 0.0, 1.0);
   return true;
@@ -193,15 +186,6 @@ bool getClampedTextureCoord(const cv::Mat& texture_coords,
 bool isFiniteVector(const Ogre::Vector3& point) {
   return std::isfinite(point.x) && std::isfinite(point.y) &&
          std::isfinite(point.z);
-}
-
-float maxTriangleEdgeLength(const Ogre::Vector3& v0,
-                            const Ogre::Vector3& v1,
-                            const Ogre::Vector3& v2) {
-  const float e01 = (v1 - v0).length();
-  const float e12 = (v2 - v1).length();
-  const float e20 = (v0 - v2).length();
-  return std::max(e01, std::max(e12, e20));
 }
 
 Ogre::Vector3 normalFromTriangle(const Ogre::Vector3& p0,
@@ -225,120 +209,11 @@ cv::Vec3d transformPoint(const cv::Affine3d& pose, const cv::Vec3d& point) {
 }
 
 struct RenderTriangle {
-  int vertex_indices[3] = {-1, -1, -1};
   Ogre::Vector3 points[3];
   double texture_u[3] = {0.0, 0.0, 0.0};
   double texture_v[3] = {0.0, 0.0, 0.0};
   Ogre::Vector3 normal = Ogre::Vector3::UNIT_Z;
-  float max_edge_length = 0.0f;
-  bool keep = false;
 };
-
-float medianEdgeLength(std::vector<float> edge_lengths) {
-  if (edge_lengths.empty()) {
-    return 0.0f;
-  }
-
-  const std::vector<float>::iterator median_it =
-      edge_lengths.begin() + static_cast<std::ptrdiff_t>(edge_lengths.size() / 2);
-  std::nth_element(edge_lengths.begin(), median_it, edge_lengths.end());
-  return *median_it;
-}
-
-int findComponentRoot(std::vector<int>* parents, const int index) {
-  CHECK_NOTNULL(parents);
-  if ((*parents)[index] != index) {
-    (*parents)[index] = findComponentRoot(parents, (*parents)[index]);
-  }
-  return (*parents)[index];
-}
-
-void unionComponents(std::vector<int>* parents,
-                     std::vector<int>* ranks,
-                     const int lhs,
-                     const int rhs) {
-  CHECK_NOTNULL(parents);
-  CHECK_NOTNULL(ranks);
-  int lhs_root = findComponentRoot(parents, lhs);
-  int rhs_root = findComponentRoot(parents, rhs);
-  if (lhs_root == rhs_root) {
-    return;
-  }
-
-  if ((*ranks)[lhs_root] < (*ranks)[rhs_root]) {
-    std::swap(lhs_root, rhs_root);
-  }
-  (*parents)[rhs_root] = lhs_root;
-  if ((*ranks)[lhs_root] == (*ranks)[rhs_root]) {
-    ++(*ranks)[lhs_root];
-  }
-}
-
-void keepLargestConnectedComponent(std::vector<RenderTriangle>* triangles,
-                                   const float max_allowed_edge_length) {
-  CHECK_NOTNULL(triangles);
-  if (triangles->empty()) {
-    return;
-  }
-
-  std::vector<int> parents(triangles->size());
-  std::vector<int> ranks(triangles->size(), 0);
-  for (size_t i = 0; i < triangles->size(); ++i) {
-    parents[i] = static_cast<int>(i);
-  }
-
-  std::unordered_map<int, int> first_triangle_for_vertex;
-  for (size_t triangle_index = 0; triangle_index < triangles->size();
-       ++triangle_index) {
-    RenderTriangle& triangle = (*triangles)[triangle_index];
-    if (triangle.max_edge_length > max_allowed_edge_length) {
-      continue;
-    }
-
-    for (const int vertex_index : triangle.vertex_indices) {
-      const auto insertion = first_triangle_for_vertex.emplace(
-          vertex_index, static_cast<int>(triangle_index));
-      if (!insertion.second) {
-        unionComponents(&parents,
-                        &ranks,
-                        static_cast<int>(triangle_index),
-                        insertion.first->second);
-      }
-    }
-  }
-
-  std::unordered_map<int, size_t> component_sizes;
-  int largest_root = -1;
-  size_t largest_size = 0u;
-  for (size_t triangle_index = 0; triangle_index < triangles->size();
-       ++triangle_index) {
-    const RenderTriangle& triangle = (*triangles)[triangle_index];
-    if (triangle.max_edge_length > max_allowed_edge_length) {
-      continue;
-    }
-
-    const int root =
-        findComponentRoot(&parents, static_cast<int>(triangle_index));
-    const size_t component_size = ++component_sizes[root];
-    if (component_size > largest_size) {
-      largest_size = component_size;
-      largest_root = root;
-    }
-  }
-
-  if (largest_root < 0) {
-    return;
-  }
-
-  for (size_t triangle_index = 0; triangle_index < triangles->size();
-       ++triangle_index) {
-    RenderTriangle& triangle = (*triangles)[triangle_index];
-    triangle.keep = triangle.max_edge_length <= max_allowed_edge_length &&
-                    findComponentRoot(&parents,
-                                      static_cast<int>(triangle_index)) ==
-                        largest_root;
-  }
-}
 
 std::vector<RenderTriangle> collectRenderableMeshTriangles(
     const MinimalRvizRenderData& render_data,
@@ -346,13 +221,11 @@ std::vector<RenderTriangle> collectRenderableMeshTriangles(
   const cv::Mat& vertices = render_data.mesh_vertices_;
   const cv::Mat& polygons = render_data.mesh_polygons_;
   std::vector<RenderTriangle> triangles;
-  std::vector<float> edge_lengths;
   if (vertices.empty() || polygons.empty() || polygons.rows < 4) {
     return triangles;
   }
 
   triangles.reserve(static_cast<size_t>(polygons.rows / 4));
-  edge_lengths.reserve(static_cast<size_t>(polygons.rows / 4));
   for (int row = 0; row + 3 < polygons.rows; row += 4) {
     const int vertices_in_polygon = polygons.at<int32_t>(row, 0);
     if (vertices_in_polygon != 3) {
@@ -380,14 +253,10 @@ std::vector<RenderTriangle> collectRenderableMeshTriangles(
     }
 
     RenderTriangle triangle;
-    triangle.vertex_indices[0] = i0;
-    triangle.vertex_indices[1] = i1;
-    triangle.vertex_indices[2] = i2;
     triangle.points[0] = v0;
     triangle.points[1] = v1;
     triangle.points[2] = v2;
     triangle.normal = normalFromTriangle(v0, v1, v2);
-    triangle.max_edge_length = maxTriangleEdgeLength(v0, v1, v2);
     if (use_texture &&
         (!getClampedTextureCoord(render_data.mesh_tcoords_,
                                  i0,
@@ -404,14 +273,9 @@ std::vector<RenderTriangle> collectRenderableMeshTriangles(
       continue;
     }
 
-    edge_lengths.push_back(triangle.max_edge_length);
     triangles.push_back(triangle);
   }
 
-  const float median_edge_length = medianEdgeLength(edge_lengths);
-  const float max_allowed_edge_length =
-      std::clamp(median_edge_length * 5.0f, 0.25f, 0.85f);
-  keepLargestConnectedComponent(&triangles, max_allowed_edge_length);
   return triangles;
 }
 
@@ -485,9 +349,6 @@ bool computeSceneBounds(const MinimalRvizRenderData& render_data,
   const std::vector<RenderTriangle> mesh_triangles =
       collectRenderableMeshTriangles(render_data, use_texture);
   for (const RenderTriangle& triangle : mesh_triangles) {
-    if (!triangle.keep) {
-      continue;
-    }
     for (const Ogre::Vector3& point : triangle.points) {
       includeBoundsPointAndGroundProjection(
           point, &min_point, &max_point, &has_point);
@@ -1103,9 +964,6 @@ void MinimalRvizDisplay::updateMesh(
   mesh_wire_object_->begin(kMeshWireMaterial, Ogre::RenderOperation::OT_LINE_LIST);
 
   for (const RenderTriangle& triangle : triangles) {
-    if (!triangle.keep) {
-      continue;
-    }
     for (int local = 0; local < 3; ++local) {
       mesh_object_->position(triangle.points[local]);
       mesh_object_->normal(triangle.normal);
