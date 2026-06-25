@@ -56,7 +56,10 @@
 #include "esp/core/Esp.h"
 #include "esp/core/Logging.h"
 #include "esp/gfx/RenderTarget.h"
+#include "esp/gfx/LightSetup.h"
 #include "esp/metadata/MetadataMediator.h"
+#include "esp/metadata/attributes/PbrShaderAttributes.h"
+#include "esp/nav/PathFinder.h"
 #include "esp/scene/SceneNode.h"
 #include "esp/sensor/CameraSensor.h"
 #include "esp/sensor/VisualSensor.h"
@@ -136,6 +139,7 @@ namespace {
 
 constexpr const char* kLeftCameraUuid = "kimera_left_camera";
 constexpr const char* kRightCameraUuid = "kimera_right_camera";
+constexpr double kPi = 3.14159265358979323846;
 
 struct SharedParams {
   std::string filepath_;
@@ -161,6 +165,13 @@ struct SharedParams {
   double far_plane_m_ = 1000.0;
   double sensor_height_m_ = 1.5;
   double stereo_baseline_m_ = 0.1;
+  bool pbr_map_output_to_srgb_ = true;
+  bool pbr_use_direct_tonemap_ = true;
+  double pbr_tonemap_exposure_ = 6.0;
+  double pbr_gamma_ = 2.2;
+  std::optional<Mn::Vector3> initial_body_position_m_;
+  std::optional<double> initial_yaw_deg_;
+  std::optional<double> initial_pitch_deg_;
 
   gtsam::Vector3 gravity_world_ = gtsam::Vector3(0.0, 0.0, -9.81);
   gtsam::Pose3 left_camera_body_pose_;
@@ -204,6 +215,40 @@ struct SharedParams {
     yaml.getYamlParam("far_plane_m", &params.far_plane_m_);
     yaml.getYamlParam("sensor_height_m", &params.sensor_height_m_);
     yaml.getYamlParam("stereo_baseline_m", &params.stereo_baseline_m_);
+    if (yaml.hasParam("pbr_map_output_to_srgb")) {
+      yaml.getYamlParam("pbr_map_output_to_srgb",
+                        &params.pbr_map_output_to_srgb_);
+    }
+    if (yaml.hasParam("pbr_use_direct_tonemap")) {
+      yaml.getYamlParam("pbr_use_direct_tonemap",
+                        &params.pbr_use_direct_tonemap_);
+    }
+    if (yaml.hasParam("pbr_tonemap_exposure")) {
+      yaml.getYamlParam("pbr_tonemap_exposure",
+                        &params.pbr_tonemap_exposure_);
+    }
+    if (yaml.hasParam("pbr_gamma")) {
+      yaml.getYamlParam("pbr_gamma", &params.pbr_gamma_);
+    }
+    if (yaml.hasParam("initial_body_position_m")) {
+      std::vector<double> initial_body_position;
+      yaml.getYamlParam("initial_body_position_m", &initial_body_position);
+      CHECK_EQ(initial_body_position.size(), 3u);
+      params.initial_body_position_m_ = Mn::Vector3{
+          static_cast<float>(initial_body_position.at(0)),
+          static_cast<float>(initial_body_position.at(1)),
+          static_cast<float>(initial_body_position.at(2))};
+    }
+    if (yaml.hasParam("initial_yaw_deg")) {
+      double initial_yaw_deg = 0.0;
+      yaml.getYamlParam("initial_yaw_deg", &initial_yaw_deg);
+      params.initial_yaw_deg_ = initial_yaw_deg;
+    }
+    if (yaml.hasParam("initial_pitch_deg")) {
+      double initial_pitch_deg = 0.0;
+      yaml.getYamlParam("initial_pitch_deg", &initial_pitch_deg);
+      params.initial_pitch_deg_ = initial_pitch_deg;
+    }
 
     std::vector<double> gravity;
     yaml.getYamlParam("gravity_mps2", &gravity);
@@ -251,6 +296,21 @@ struct SharedParams {
     return (std::filesystem::path(root) / path).lexically_normal().string();
   }
 };
+
+bool isFiniteVector(const Mn::Vector3& value) {
+  return std::isfinite(value.x()) && std::isfinite(value.y()) &&
+         std::isfinite(value.z());
+}
+
+double yawDegForForward(const Mn::Vector3& forward) {
+  const Mn::Vector3 forward_xz = Mn::Vector3{forward.x(), 0.0f, forward.z()};
+  if (forward_xz.dot() > 1.0e-6f) {
+    return std::atan2(-static_cast<double>(forward_xz.x()),
+                      -static_cast<double>(forward_xz.z())) *
+           180.0 / kPi;
+  }
+  return 0.0;
+}
 
 struct ColorStereoFrame {
   cv::Mat left_bgr_;
@@ -1351,6 +1411,7 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
         frame_cache_(std::make_shared<HabitatFrameCache>()),
         pipeline_(nullptr),
         pipeline_spin_thread_(),
+        pipeline_viz_thread_(),
         minimal_rviz_display_worker_(nullptr),
         logging_context_(),
         simulator_(nullptr),
@@ -1398,6 +1459,10 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
       CHECK(pipeline_);
       pipeline_->spin();
     });
+    pipeline_viz_thread_ = std::thread([this]() {
+      CHECK(pipeline_);
+      pipeline_->spinViz();
+    });
 
     if (FLAGS_visualize && vio_params.display_params_ &&
         vio_params.display_params_->display_type_ ==
@@ -1411,6 +1476,7 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
     Mn::GL::Renderer::enable(Mn::GL::Renderer::Feature::FaceCulling);
 
     setupHabitatSimulator();
+    initializeStartupPose();
     syncRigTransforms();
     timeline_.start();
     setWindowTitle("Habitat Kimera Viewer @ " +
@@ -1429,6 +1495,9 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
     if (pipeline_) {
       if (!pipeline_->isShutdown()) {
         pipeline_->shutdown();
+      }
+      if (pipeline_viz_thread_.joinable()) {
+        pipeline_viz_thread_.join();
       }
       if (pipeline_spin_thread_.joinable()) {
         pipeline_spin_thread_.join();
@@ -1457,6 +1526,11 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
     }
 
     pumpMinimalRvizDisplay();
+
+    // Habitat sensor render targets are offscreen; the window stays stale
+    // unless we explicitly present the default framebuffer every frame.
+    Mn::GL::defaultFramebuffer.bind();
+    swapBuffers();
 
     if (exit_requested_.load() ||
         (FLAGS_habitat_max_frames >= 0 &&
@@ -1532,10 +1606,14 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
     config.enablePhysics = false;
     config.frustumCulling = true;
     config.requiresTextures = true;
+    config.overrideSceneLightDefaults = true;
+    config.sceneLightSetupKey = esp::DEFAULT_LIGHTING_KEY;
 
     auto metadata = std::make_shared<esp::metadata::MetadataMediator>(config);
     metadata->setSimulatorConfiguration(config);
+    configurePbrOutput(metadata.get());
     simulator_ = esp::sim::Simulator::create_unique(config, metadata);
+    installSceneLighting();
     active_scene_graph_ = &simulator_->getActiveSceneGraph();
     agent_body_node_ = &active_scene_graph_->getRootNode().createChild();
     sensor_rig_node_ = &agent_body_node_->createChild();
@@ -1553,6 +1631,140 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
       sensor.get().node().setParent(sensor_rig_node_);
     }
     bindRenderTargets();
+  }
+
+  void configurePbrOutput(esp::metadata::MetadataMediator* metadata) {
+    CHECK_NOTNULL(metadata);
+    const auto& pbr_manager = metadata->getPbrShaderAttributesManager();
+    CHECK(pbr_manager);
+
+    const std::string source_handle =
+        metadata->getCurrDefaultPbrAttributesHandle();
+    auto pbr_config = pbr_manager->getObjectByHandle(source_handle);
+    CHECK(pbr_config) << "Could not load Habitat PBR config: " << source_handle;
+
+    const std::string override_handle = "kimera_habitat_display_pbr";
+    pbr_config->setMapOutputToSRGB(shared_params_.pbr_map_output_to_srgb_);
+    pbr_config->setUseDirectLightTonemap(
+        shared_params_.pbr_use_direct_tonemap_);
+    pbr_config->setTonemapExposure(shared_params_.pbr_tonemap_exposure_);
+    pbr_config->setGamma(shared_params_.pbr_gamma_);
+
+    const int pbr_id =
+        pbr_manager->registerObject(pbr_config, override_handle, true);
+    CHECK_NE(pbr_id, esp::ID_UNDEFINED)
+        << "Failed to register Habitat display PBR config.";
+    CHECK(metadata->setCurrDefaultPbrAttributesHandle(override_handle))
+        << "Failed to activate Habitat display PBR config.";
+
+    LOG(INFO) << "Configured Habitat display PBR output: handle="
+              << override_handle
+              << " map_output_to_srgb="
+              << shared_params_.pbr_map_output_to_srgb_
+              << " use_direct_tonemap="
+              << shared_params_.pbr_use_direct_tonemap_
+              << " tonemap_exposure="
+              << shared_params_.pbr_tonemap_exposure_
+              << " gamma=" << shared_params_.pbr_gamma_;
+  }
+
+  void installSceneLighting() {
+    CHECK(simulator_);
+    const Mn::Range3D scene_aabb = simulator_->getSceneAabb();
+    esp::gfx::LightSetup bright_lights =
+        esp::gfx::getLightsAtBoxCorners(scene_aabb, Mn::Color3{6.0f});
+    // Add a mild overhead directional fill so narrow hallways and wall-adjacent
+    // poses do not collapse into near-black views.
+    bright_lights.push_back({Mn::Vector4{0.0f, -1.0f, 0.0f, 0.0f},
+                             Mn::Color3{1.5f},
+                             esp::gfx::LightPositionModel::Global});
+    simulator_->setLightSetup(std::move(bright_lights),
+                              esp::DEFAULT_LIGHTING_KEY);
+    LOG(INFO) << "Installed bright Habitat scene lighting for AABB min=["
+              << scene_aabb.min().x() << ", " << scene_aabb.min().y() << ", "
+              << scene_aabb.min().z() << "] max=[" << scene_aabb.max().x()
+              << ", " << scene_aabb.max().y() << ", "
+              << scene_aabb.max().z() << "]";
+  }
+
+  void initializeStartupPose() {
+    if (shared_params_.initial_body_position_m_) {
+      body_position_ = *shared_params_.initial_body_position_m_;
+      LOG(INFO) << "Using explicit Habitat initial body position from "
+                << shared_params_.filepath_ << ": [" << body_position_.x()
+                << ", " << body_position_.y() << ", " << body_position_.z()
+                << "]";
+    } else {
+      initializeBodyPositionFromNavmesh();
+    }
+
+    if (shared_params_.initial_yaw_deg_) {
+      yaw_deg_ = *shared_params_.initial_yaw_deg_;
+    } else {
+      yaw_deg_ = deriveStartupYawDeg(body_position_);
+    }
+    pitch_deg_ = shared_params_.initial_pitch_deg_.value_or(0.0);
+
+    LOG(INFO) << "Habitat initial pose: position=[" << body_position_.x()
+              << ", " << body_position_.y() << ", " << body_position_.z()
+              << "], yaw_deg=" << yaw_deg_
+              << ", pitch_deg=" << pitch_deg_;
+  }
+
+  void initializeBodyPositionFromNavmesh() {
+    if (!simulator_) {
+      return;
+    }
+    const auto pathfinder = simulator_->getPathFinder();
+    if (!pathfinder || !pathfinder->isLoaded()) {
+      LOG(WARNING) << "No Habitat navmesh loaded for scene "
+                   << shared_params_.resolveHabitatScenePath()
+                   << ". Keeping startup body position at the origin.";
+      return;
+    }
+
+    int best_island = esp::ID_UNDEFINED;
+    float best_island_radius = -1.0f;
+    for (int island_index = 0; island_index < pathfinder->numIslands();
+         ++island_index) {
+      const float island_radius = pathfinder->islandRadius(island_index);
+      if (island_radius > best_island_radius) {
+        best_island_radius = island_radius;
+        best_island = island_index;
+      }
+    }
+
+    pathfinder->seed(7u);
+    const Mn::Vector3 sample =
+        pathfinder->getRandomNavigablePoint(64, best_island);
+    if (!isFiniteVector(sample) || !pathfinder->isNavigable(sample)) {
+      LOG(WARNING) << "Could not sample a valid Habitat startup point from the "
+                      "navmesh. Keeping startup body position at the origin.";
+      return;
+    }
+
+    body_position_ = sample;
+    LOG(INFO) << "Sampled Habitat startup body position from navmesh island "
+              << best_island << " (radius " << best_island_radius << ").";
+  }
+
+  double deriveStartupYawDeg(const Mn::Vector3& position) const {
+    if (!simulator_) {
+      return 0.0;
+    }
+    const auto pathfinder = simulator_->getPathFinder();
+    if (!pathfinder || !pathfinder->isLoaded()) {
+      return 0.0;
+    }
+
+    const auto bounds = pathfinder->bounds();
+    Mn::Vector3 look_target = (bounds.first + bounds.second) * 0.5f;
+    look_target.y() = position.y();
+    const Mn::Vector3 forward = look_target - position;
+    if (!isFiniteVector(forward) || forward.dot() < 1.0e-6f) {
+      return 0.0;
+    }
+    return yawDegForForward(forward);
   }
 
   esp::sensor::CameraSensorSpec::ptr makeCameraSpec(const std::string& uuid,
@@ -1692,7 +1904,7 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
   }
 
   bool bootstrapFrameHasEnoughTexture(const cv::Mat& left_gray) {
-    if (FLAGS_habitat_bootstrap_min_corners <= 0 || published_frame_count_ > 0u) {
+    if (FLAGS_habitat_bootstrap_min_corners <= 0) {
       return true;
     }
     CHECK_EQ(left_gray.type(), CV_8UC1);
@@ -1852,6 +2064,7 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
   std::shared_ptr<HabitatFrameCache> frame_cache_;
   std::shared_ptr<StereoImuPipelineHabitat> pipeline_;
   std::thread pipeline_spin_thread_;
+  std::thread pipeline_viz_thread_;
   std::unique_ptr<MinimalRvizDisplayWorker> minimal_rviz_display_worker_;
   esp::logging::LoggingContext logging_context_;
 
