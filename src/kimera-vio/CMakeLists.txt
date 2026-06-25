@@ -34,7 +34,10 @@ find_package(opengv REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(DBoW2 REQUIRED)
 find_package(KimeraRPGO REQUIRED)
+find_package(Eigen3 REQUIRED)
 find_package(PkgConfig REQUIRED)
+find_package(Protobuf REQUIRED)
+find_package(Threads REQUIRED)
 pkg_check_modules(OGRE REQUIRED IMPORTED_TARGET OGRE)
 pkg_get_variable(OGRE_PLUGIN_DIR OGRE plugindir)
 find_package(X11 QUIET)
@@ -191,8 +194,68 @@ add_library(kimera_vio::kimera_vio ALIAS kimera_vio)
 
 add_executable(stereoVIOEuroc ./examples/KimeraVIO.cpp)
 target_link_libraries(stereoVIOEuroc PUBLIC kimera_vio::kimera_vio)
+
+set(VOXBLOX_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../voxblox/voxblox")
+set(MINKINDR_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../minkindr/minkindr/include")
+set(VOXBLOX_PROTO_DIR "${VOXBLOX_SOURCE_DIR}/proto")
+set(VOXBLOX_PROTO_OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(VOXBLOX_PROTO_SRCS
+  "${VOXBLOX_PROTO_OUT_DIR}/voxblox/Block.pb.cc"
+  "${VOXBLOX_PROTO_OUT_DIR}/voxblox/Layer.pb.cc")
+set(VOXBLOX_PROTO_HDRS
+  "${VOXBLOX_PROTO_OUT_DIR}/voxblox/Block.pb.h"
+  "${VOXBLOX_PROTO_OUT_DIR}/voxblox/Layer.pb.h")
+
+add_custom_command(
+  OUTPUT ${VOXBLOX_PROTO_SRCS} ${VOXBLOX_PROTO_HDRS}
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${VOXBLOX_PROTO_OUT_DIR}
+  COMMAND ${Protobuf_PROTOC_EXECUTABLE}
+          --cpp_out=${VOXBLOX_PROTO_OUT_DIR}
+          -I ${VOXBLOX_PROTO_DIR}
+          ${VOXBLOX_PROTO_DIR}/voxblox/Block.proto
+          ${VOXBLOX_PROTO_DIR}/voxblox/Layer.proto
+  DEPENDS
+    "${VOXBLOX_PROTO_DIR}/voxblox/Block.proto"
+    "${VOXBLOX_PROTO_DIR}/voxblox/Layer.proto"
+  VERBATIM)
+
+add_library(kimera_voxblox_core STATIC
+  ${VOXBLOX_PROTO_SRCS}
+  "${VOXBLOX_SOURCE_DIR}/src/core/block.cc"
+  "${VOXBLOX_SOURCE_DIR}/src/core/tsdf_map.cc"
+  "${VOXBLOX_SOURCE_DIR}/src/integrator/integrator_utils.cc"
+  "${VOXBLOX_SOURCE_DIR}/src/integrator/tsdf_integrator.cc"
+  "${VOXBLOX_SOURCE_DIR}/src/io/mesh_ply.cc"
+  "${VOXBLOX_SOURCE_DIR}/src/mesh/marching_cubes.cc"
+  "${VOXBLOX_SOURCE_DIR}/src/utils/protobuf_utils.cc"
+  "${VOXBLOX_SOURCE_DIR}/src/utils/timing.cc")
+target_include_directories(kimera_voxblox_core
+  PUBLIC
+    "${VOXBLOX_SOURCE_DIR}/include"
+    "${VOXBLOX_PROTO_OUT_DIR}"
+    "${MINKINDR_INCLUDE_DIR}"
+    ${Protobuf_INCLUDE_DIRS}
+    ${GLOG_INCLUDE_DIRS})
+target_link_libraries(kimera_voxblox_core
+  PUBLIC
+    Eigen3::Eigen
+    ${Protobuf_LIBRARIES}
+    ${GLOG_LIBRARIES}
+    Threads::Threads)
+target_compile_options(kimera_voxblox_core
+  PRIVATE
+    -Wall
+    -Wextra
+    -Wno-unused-parameter
+    -pipe)
+
+add_executable(stereoVIOEurocDenseTsdf ./examples/KimeraVIODenseTsdf.cpp)
+target_link_libraries(stereoVIOEurocDenseTsdf
+  PUBLIC
+    kimera_vio::kimera_vio
+    kimera_voxblox_core)
 set(_kimera_vio_install_rpath "$ORIGIN;$ORIGIN/../lib")
-set_target_properties(${PROJECT_NAME} stereoVIOEuroc PROPERTIES
+set_target_properties(${PROJECT_NAME} stereoVIOEuroc stereoVIOEurocDenseTsdf PROPERTIES
   INSTALL_RPATH "${_kimera_vio_install_rpath}")
 
 ############################### TESTS ##########################################
@@ -342,6 +405,9 @@ else(EXPORT_KIMERA)
       RUNTIME DESTINATION bin
   )
   install(TARGETS stereoVIOEuroc
+      RUNTIME DESTINATION bin
+  )
+  install(TARGETS stereoVIOEurocDenseTsdf
       RUNTIME DESTINATION bin
   )
   install(EXPORT kimera_vio-export

@@ -56,6 +56,9 @@ namespace {
 constexpr const char* kMeshMaterial = "MinimalRvizDisplay/Mesh";
 constexpr const char* kTexturedMeshMaterial = "MinimalRvizDisplay/TexturedMesh";
 constexpr const char* kMeshWireMaterial = "MinimalRvizDisplay/MeshWire";
+constexpr const char* kOverlayMeshMaterial = "MinimalRvizDisplay/OverlayMesh";
+constexpr const char* kOverlayMeshWireMaterial =
+    "MinimalRvizDisplay/OverlayMeshWire";
 constexpr const char* kPointCloudMaterial = "MinimalRvizDisplay/PointCloud";
 constexpr const char* kTrajectoryMaterial = "MinimalRvizDisplay/Trajectory";
 constexpr const char* kFrustumMaterial = "MinimalRvizDisplay/Frustum";
@@ -66,8 +69,13 @@ constexpr const char* kAxisXMaterial = "MinimalRvizDisplay/AxisX";
 constexpr const char* kAxisYMaterial = "MinimalRvizDisplay/AxisY";
 constexpr const char* kAxisZMaterial = "MinimalRvizDisplay/AxisZ";
 constexpr const char* kInsetMaterial = "MinimalRvizDisplay/CameraInset";
+constexpr const char* kInsetRightMaterial = "MinimalRvizDisplay/CameraInsetRight";
 constexpr const char* kTextureName = "MinimalRvizDisplay/MeshTexture";
 constexpr const char* kInsetTextureName = "MinimalRvizDisplay/CameraInsetTexture";
+constexpr const char* kInsetRightTextureName =
+    "MinimalRvizDisplay/CameraInsetRightTexture";
+constexpr unsigned int kInsetWidthPixels = 397u;
+constexpr unsigned int kInsetHeightPixels = 256u;
 constexpr bool kUseMainViewTexture = true;
 #ifndef KIMERA_OGRE_PLUGIN_DIR
 #define KIMERA_OGRE_PLUGIN_DIR "/usr/lib/x86_64-linux-gnu/OGRE"
@@ -215,11 +223,96 @@ struct RenderTriangle {
   Ogre::Vector3 normal = Ogre::Vector3::UNIT_Z;
 };
 
+void appendLine(Ogre::ManualObject* object,
+                const Ogre::Vector3& start,
+                const Ogre::Vector3& end,
+                const Ogre::ColourValue& colour);
+Ogre::MaterialPtr getOrCreateMaterial(const std::string& name);
+
+void updateInsetQuad(Ogre::SceneManager* scene_manager,
+                     const cv::Mat& image,
+                     const char* material_name,
+                     const char* texture_name,
+                     cv::Mat* texture_cache,
+                     Ogre::ManualObject** inset_object) {
+  CHECK_NOTNULL(texture_cache);
+  CHECK_NOTNULL(inset_object);
+  if (!scene_manager) {
+    return;
+  }
+
+  if (*inset_object) {
+    (*inset_object)->clear();
+  }
+  if (image.empty()) {
+    return;
+  }
+
+  if (image.channels() == 1) {
+    cv::cvtColor(image, *texture_cache, cv::COLOR_GRAY2BGR);
+  } else if (image.channels() == 4) {
+    cv::cvtColor(image, *texture_cache, cv::COLOR_BGRA2BGR);
+  } else {
+    *texture_cache = image.clone();
+  }
+
+  if (texture_cache->empty() || texture_cache->depth() != CV_8U ||
+      texture_cache->channels() != 3) {
+    return;
+  }
+
+  Ogre::Image ogre_image;
+  ogre_image.loadDynamicImage(texture_cache->data,
+                              texture_cache->cols,
+                              texture_cache->rows,
+                              Ogre::PF_B8G8R8);
+  const Ogre::String group =
+      Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME;
+  Ogre::TextureManager& texture_manager = Ogre::TextureManager::getSingleton();
+  if (!texture_manager.getByName(texture_name, group).isNull()) {
+    texture_manager.remove(texture_name, group);
+  }
+  Ogre::TexturePtr texture =
+      texture_manager.loadImage(texture_name, group, ogre_image);
+
+  Ogre::MaterialPtr material = getOrCreateMaterial(material_name);
+  Ogre::Pass* pass = material->getTechnique(0)->getPass(0);
+  Ogre::TextureUnitState* texture_unit = nullptr;
+  if (pass->getNumTextureUnitStates() == 0) {
+    texture_unit = pass->createTextureUnitState();
+  } else {
+    texture_unit = pass->getTextureUnitState(0);
+  }
+  texture_unit->setTexture(texture);
+  texture_unit->setTextureAddressingMode(Ogre::TextureUnitState::TAM_CLAMP);
+
+  if (!*inset_object) {
+    *inset_object = scene_manager->createManualObject(material_name);
+    (*inset_object)->setDynamic(true);
+    scene_manager->getRootSceneNode()->attachObject(*inset_object);
+  }
+
+  (*inset_object)->begin(material_name, Ogre::RenderOperation::OT_TRIANGLE_LIST);
+  (*inset_object)->position(Ogre::Vector3(-1.0f, -1.0f, 0.0f));
+  (*inset_object)->textureCoord(0.0f, 1.0f);
+  (*inset_object)->position(Ogre::Vector3(1.0f, -1.0f, 0.0f));
+  (*inset_object)->textureCoord(1.0f, 1.0f);
+  (*inset_object)->position(Ogre::Vector3(1.0f, 1.0f, 0.0f));
+  (*inset_object)->textureCoord(1.0f, 0.0f);
+  (*inset_object)->position(Ogre::Vector3(-1.0f, -1.0f, 0.0f));
+  (*inset_object)->textureCoord(0.0f, 1.0f);
+  (*inset_object)->position(Ogre::Vector3(1.0f, 1.0f, 0.0f));
+  (*inset_object)->textureCoord(1.0f, 0.0f);
+  (*inset_object)->position(Ogre::Vector3(-1.0f, 1.0f, 0.0f));
+  (*inset_object)->textureCoord(0.0f, 0.0f);
+  (*inset_object)->end();
+}
+
 std::vector<RenderTriangle> collectRenderableMeshTriangles(
-    const MinimalRvizRenderData& render_data,
+    const cv::Mat& vertices,
+    const cv::Mat& polygons,
+    const cv::Mat& texture_coords,
     const bool use_texture) {
-  const cv::Mat& vertices = render_data.mesh_vertices_;
-  const cv::Mat& polygons = render_data.mesh_polygons_;
   std::vector<RenderTriangle> triangles;
   if (vertices.empty() || polygons.empty() || polygons.rows < 4) {
     return triangles;
@@ -258,15 +351,15 @@ std::vector<RenderTriangle> collectRenderableMeshTriangles(
     triangle.points[2] = v2;
     triangle.normal = normalFromTriangle(v0, v1, v2);
     if (use_texture &&
-        (!getClampedTextureCoord(render_data.mesh_tcoords_,
+        (!getClampedTextureCoord(texture_coords,
                                  i0,
                                  &triangle.texture_u[0],
                                  &triangle.texture_v[0]) ||
-         !getClampedTextureCoord(render_data.mesh_tcoords_,
+         !getClampedTextureCoord(texture_coords,
                                  i1,
                                  &triangle.texture_u[1],
                                  &triangle.texture_v[1]) ||
-         !getClampedTextureCoord(render_data.mesh_tcoords_,
+         !getClampedTextureCoord(texture_coords,
                                  i2,
                                  &triangle.texture_u[2],
                                  &triangle.texture_v[2]))) {
@@ -277,6 +370,54 @@ std::vector<RenderTriangle> collectRenderableMeshTriangles(
   }
 
   return triangles;
+}
+
+void renderMeshTriangles(Ogre::ManualObject* mesh_object,
+                         Ogre::ManualObject* mesh_wire_object,
+                         const std::vector<RenderTriangle>& triangles,
+                         const char* mesh_material,
+                         const char* mesh_wire_material,
+                         const bool use_texture,
+                         const bool shade_by_height,
+                         const Ogre::ColourValue& fill_colour,
+                         const Ogre::ColourValue& wire_colour) {
+  CHECK_NOTNULL(mesh_object);
+  CHECK_NOTNULL(mesh_wire_object);
+  if (triangles.empty()) {
+    return;
+  }
+
+  mesh_object->begin(mesh_material, Ogre::RenderOperation::OT_TRIANGLE_LIST);
+  mesh_wire_object->begin(mesh_wire_material,
+                          Ogre::RenderOperation::OT_LINE_LIST);
+
+  for (const RenderTriangle& triangle : triangles) {
+    for (int local = 0; local < 3; ++local) {
+      mesh_object->position(triangle.points[local]);
+      mesh_object->normal(triangle.normal);
+      if (use_texture) {
+        mesh_object->textureCoord(triangle.texture_u[local],
+                                  1.0 - triangle.texture_v[local]);
+      } else if (shade_by_height) {
+        const float z_colour =
+            std::clamp(0.45f + 0.07f * triangle.points[local].z, 0.25f, 0.95f);
+        mesh_object->colour(
+            Ogre::ColourValue(z_colour, z_colour, z_colour, 0.18f));
+      } else {
+        mesh_object->colour(fill_colour);
+      }
+    }
+
+    appendLine(
+        mesh_wire_object, triangle.points[0], triangle.points[1], wire_colour);
+    appendLine(
+        mesh_wire_object, triangle.points[1], triangle.points[2], wire_colour);
+    appendLine(
+        mesh_wire_object, triangle.points[2], triangle.points[0], wire_colour);
+  }
+
+  mesh_object->end();
+  mesh_wire_object->end();
 }
 
 void appendLine(Ogre::ManualObject* object,
@@ -347,8 +488,23 @@ bool computeSceneBounds(const MinimalRvizRenderData& render_data,
                            !render_data.mesh_texture_.empty() &&
                            !render_data.mesh_tcoords_.empty();
   const std::vector<RenderTriangle> mesh_triangles =
-      collectRenderableMeshTriangles(render_data, use_texture);
+      collectRenderableMeshTriangles(render_data.mesh_vertices_,
+                                     render_data.mesh_polygons_,
+                                     render_data.mesh_tcoords_,
+                                     use_texture);
   for (const RenderTriangle& triangle : mesh_triangles) {
+    for (const Ogre::Vector3& point : triangle.points) {
+      includeBoundsPointAndGroundProjection(
+          point, &min_point, &max_point, &has_point);
+    }
+  }
+
+  const std::vector<RenderTriangle> overlay_mesh_triangles =
+      collectRenderableMeshTriangles(render_data.overlay_mesh_vertices_,
+                                     render_data.overlay_mesh_polygons_,
+                                     cv::Mat(),
+                                     false);
+  for (const RenderTriangle& triangle : overlay_mesh_triangles) {
     for (const Ogre::Vector3& point : triangle.points) {
       includeBoundsPointAndGroundProjection(
           point, &min_point, &max_point, &has_point);
@@ -464,11 +620,17 @@ MinimalRvizDisplay::MinimalRvizDisplay(
       render_window_(nullptr),
       scene_manager_(nullptr),
       inset_scene_manager_(nullptr),
+      inset_scene_manager_right_(nullptr),
       camera_(nullptr),
       inset_camera_(nullptr),
+      inset_camera_right_(nullptr),
+      inset_viewport_(nullptr),
+      inset_viewport_right_(nullptr),
       light_(nullptr),
       mesh_object_(nullptr),
       mesh_wire_object_(nullptr),
+      overlay_mesh_object_(nullptr),
+      overlay_mesh_wire_object_(nullptr),
       point_cloud_object_(nullptr),
       trajectory_object_(nullptr),
       frustum_object_(nullptr),
@@ -476,8 +638,10 @@ MinimalRvizDisplay::MinimalRvizDisplay(
       ground_plane_object_(nullptr),
       grid_object_(nullptr),
       inset_object_(nullptr),
+      inset_object_right_(nullptr),
       texture_cache_(),
       inset_texture_cache_(),
+      inset_texture_cache_right_(),
       x_display_(nullptr),
       x_window_(0) {
   CHECK(display_type_ == DisplayType::kMinimalRviz);
@@ -594,6 +758,9 @@ bool MinimalRvizDisplay::initialize() {
     inset_scene_manager_ = root_->createSceneManager(Ogre::ST_GENERIC);
     CHECK_NOTNULL(inset_scene_manager_);
     inset_scene_manager_->setAmbientLight(Ogre::ColourValue::White);
+    inset_scene_manager_right_ = root_->createSceneManager(Ogre::ST_GENERIC);
+    CHECK_NOTNULL(inset_scene_manager_right_);
+    inset_scene_manager_right_->setAmbientLight(Ogre::ColourValue::White);
 
     camera_ = scene_manager_->createCamera("MinimalRvizDisplayCamera");
     CHECK_NOTNULL(camera_);
@@ -618,10 +785,24 @@ bool MinimalRvizDisplay::initialize() {
     inset_camera_->setPosition(Ogre::Vector3(0.0f, 0.0f, 1.0f));
     inset_camera_->lookAt(Ogre::Vector3::ZERO);
 
-    Ogre::Viewport* inset_viewport =
-        render_window_->addViewport(inset_camera_, 1, 0.69f, 0.68f, 0.31f, 0.32f);
-    CHECK_NOTNULL(inset_viewport);
-    inset_viewport->setBackgroundColour(Ogre::ColourValue::Black);
+    inset_viewport_ = render_window_->addViewport(inset_camera_, 1);
+    CHECK_NOTNULL(inset_viewport_);
+    inset_viewport_->setBackgroundColour(Ogre::ColourValue::Black);
+
+    inset_camera_right_ = inset_scene_manager_right_->createCamera(
+        "MinimalRvizDisplayInsetRightCamera");
+    CHECK_NOTNULL(inset_camera_right_);
+    inset_camera_right_->setProjectionType(Ogre::PT_ORTHOGRAPHIC);
+    inset_camera_right_->setOrthoWindow(2.0f, 2.0f);
+    inset_camera_right_->setNearClipDistance(0.1f);
+    inset_camera_right_->setFarClipDistance(10.0f);
+    inset_camera_right_->setPosition(Ogre::Vector3(0.0f, 0.0f, 1.0f));
+    inset_camera_right_->lookAt(Ogre::Vector3::ZERO);
+
+    inset_viewport_right_ = render_window_->addViewport(inset_camera_right_, 2);
+    CHECK_NOTNULL(inset_viewport_right_);
+    inset_viewport_right_->setBackgroundColour(Ogre::ColourValue::Black);
+    updateInsetViewportLayout();
 
     light_ = scene_manager_->createLight("MinimalRvizDisplayKeyLight");
     CHECK_NOTNULL(light_);
@@ -655,6 +836,11 @@ void MinimalRvizDisplay::createMaterials() {
                          Ogre::PM_SOLID);
   configureUnlitMaterial(
       kMeshWireMaterial, colourFromBytes(150, 150, 150, 220), Ogre::PM_SOLID);
+  configureTransparentUnlitMaterial(
+      kOverlayMeshMaterial, colourFromBytes(225, 165, 96, 0.08f), Ogre::PM_SOLID);
+  configureUnlitMaterial(kOverlayMeshWireMaterial,
+                         colourFromBytes(230, 150, 80),
+                         Ogre::PM_SOLID);
   configureUnlitMaterial(
       kPointCloudMaterial, colourFromBytes(0, 230, 20), Ogre::PM_POINTS, 4);
   configureUnlitMaterial(
@@ -678,6 +864,8 @@ void MinimalRvizDisplay::createMaterials() {
   configureUnlitMaterial(
       kAxisZMaterial, colourFromBytes(95, 145, 235), Ogre::PM_SOLID);
   configureUnlitMaterial(kInsetMaterial, Ogre::ColourValue::White, Ogre::PM_SOLID);
+  configureUnlitMaterial(
+      kInsetRightMaterial, Ogre::ColourValue::White, Ogre::PM_SOLID);
 
   Ogre::MaterialPtr textured_material = getOrCreateMaterial(kTexturedMeshMaterial);
   Ogre::Pass* pass = textured_material->getTechnique(0)->getPass(0);
@@ -695,6 +883,19 @@ void MinimalRvizDisplay::createMaterials() {
                                      Ogre::TVC_DIFFUSE |
                                      Ogre::TVC_SPECULAR);
 
+  Ogre::MaterialPtr overlay_wire_material =
+      getOrCreateMaterial(kOverlayMeshWireMaterial);
+  Ogre::Pass* overlay_wire_pass =
+      overlay_wire_material->getTechnique(0)->getPass(0);
+  overlay_wire_pass->setAmbient(colourFromBytes(230, 150, 80));
+  overlay_wire_pass->setDiffuse(colourFromBytes(230, 150, 80));
+  overlay_wire_pass->setSelfIllumination(colourFromBytes(230, 150, 80));
+  overlay_wire_pass->setDepthCheckEnabled(true);
+  overlay_wire_pass->setDepthWriteEnabled(false);
+  overlay_wire_pass->setVertexColourTracking(Ogre::TVC_AMBIENT |
+                                             Ogre::TVC_DIFFUSE |
+                                             Ogre::TVC_SPECULAR);
+
   Ogre::MaterialPtr points_material = getOrCreateMaterial(kPointCloudMaterial);
   Ogre::Pass* points_pass = points_material->getTechnique(0)->getPass(0);
   points_pass->setDepthCheckEnabled(false);
@@ -704,6 +905,10 @@ void MinimalRvizDisplay::createMaterials() {
   Ogre::Pass* inset_pass = inset_material->getTechnique(0)->getPass(0);
   inset_pass->setDepthCheckEnabled(false);
   inset_pass->setDepthWriteEnabled(false);
+  Ogre::MaterialPtr inset_right_material = getOrCreateMaterial(kInsetRightMaterial);
+  Ogre::Pass* inset_right_pass = inset_right_material->getTechnique(0)->getPass(0);
+  inset_right_pass->setDepthCheckEnabled(false);
+  inset_right_pass->setDepthWriteEnabled(false);
 
   disableMaterialDepth(kTrajectoryMaterial);
   disableMaterialDepth(kFrustumMaterial);
@@ -731,6 +936,41 @@ void MinimalRvizDisplay::render(const MinimalRvizRenderData& render_data) {
   updateCameraInset(render_data);
   root_->renderOneFrame();
   pumpWindow();
+}
+
+void MinimalRvizDisplay::updateInsetViewportLayout() {
+  if (!render_window_ || !inset_viewport_ || !inset_viewport_right_) {
+    return;
+  }
+
+  const unsigned int window_width = std::max(render_window_->getWidth(), 1u);
+  const unsigned int window_height = std::max(render_window_->getHeight(), 1u);
+  const unsigned int inset_width = std::min(kInsetWidthPixels, window_width);
+  const unsigned int inset_height = std::min(kInsetHeightPixels, window_height);
+  const unsigned int right_left_px = window_width - inset_width;
+  const unsigned int left_left_px =
+      window_width > inset_width * 2u ? window_width - inset_width * 2u : 0u;
+  const unsigned int top_px = window_height - inset_height;
+
+  const Ogre::Real window_width_real =
+      static_cast<Ogre::Real>(window_width);
+  const Ogre::Real window_height_real =
+      static_cast<Ogre::Real>(window_height);
+  const Ogre::Real inset_width_norm =
+      static_cast<Ogre::Real>(inset_width) / window_width_real;
+  const Ogre::Real inset_height_norm =
+      static_cast<Ogre::Real>(inset_height) / window_height_real;
+  const Ogre::Real right_left_norm =
+      static_cast<Ogre::Real>(right_left_px) / window_width_real;
+  const Ogre::Real left_left_norm =
+      static_cast<Ogre::Real>(left_left_px) / window_width_real;
+  const Ogre::Real top_norm =
+      static_cast<Ogre::Real>(top_px) / window_height_real;
+
+  inset_viewport_->setDimensions(
+      right_left_norm, top_norm, inset_width_norm, inset_height_norm);
+  inset_viewport_right_->setDimensions(
+      left_left_norm, top_norm, inset_width_norm, inset_height_norm);
 }
 
 void MinimalRvizDisplay::pumpWindow() {
@@ -912,6 +1152,7 @@ void MinimalRvizDisplay::handleViewerInput() {
               static_cast<unsigned int>(std::max(event.xconfigure.height, 1));
           render_window_->resize(width, height);
           render_window_->windowMovedOrResized();
+          updateInsetViewportLayout();
         }
         break;
       }
@@ -943,48 +1184,54 @@ void MinimalRvizDisplay::updateMesh(
     mesh_wire_object_ = getManualObject("MinimalRvizDisplayMeshWire");
     mesh_wire_object_->setRenderQueueGroup(Ogre::RENDER_QUEUE_OVERLAY);
   }
+  if (!overlay_mesh_object_) {
+    overlay_mesh_object_ = getManualObject("MinimalRvizDisplayOverlayMesh");
+  }
+  if (!overlay_mesh_wire_object_) {
+    overlay_mesh_wire_object_ =
+        getManualObject("MinimalRvizDisplayOverlayMeshWire");
+    overlay_mesh_wire_object_->setRenderQueueGroup(Ogre::RENDER_QUEUE_OVERLAY);
+  }
 
   mesh_object_->clear();
   mesh_wire_object_->clear();
+  overlay_mesh_object_->clear();
+  overlay_mesh_wire_object_->clear();
   const cv::Mat& vertices = render_data.mesh_vertices_;
   const cv::Mat& polygons = render_data.mesh_polygons_;
-  if (vertices.empty() || polygons.empty() || polygons.rows < 4) {
-    return;
-  }
-
   const bool use_texture = kUseMainViewTexture &&
                            !render_data.mesh_texture_.empty() &&
                            !render_data.mesh_tcoords_.empty();
-  const char* material = use_texture ? kTexturedMeshMaterial : kMeshMaterial;
   const Ogre::ColourValue wire_colour = colourFromBytes(150, 150, 150);
   const std::vector<RenderTriangle> triangles =
-      collectRenderableMeshTriangles(render_data, use_texture);
+      collectRenderableMeshTriangles(vertices,
+                                     polygons,
+                                     render_data.mesh_tcoords_,
+                                     use_texture);
+  renderMeshTriangles(mesh_object_,
+                      mesh_wire_object_,
+                      triangles,
+                      use_texture ? kTexturedMeshMaterial : kMeshMaterial,
+                      kMeshWireMaterial,
+                      use_texture,
+                      !use_texture,
+                      Ogre::ColourValue::White,
+                      wire_colour);
 
-  mesh_object_->begin(material, Ogre::RenderOperation::OT_TRIANGLE_LIST);
-  mesh_wire_object_->begin(kMeshWireMaterial, Ogre::RenderOperation::OT_LINE_LIST);
-
-  for (const RenderTriangle& triangle : triangles) {
-    for (int local = 0; local < 3; ++local) {
-      mesh_object_->position(triangle.points[local]);
-      mesh_object_->normal(triangle.normal);
-      if (use_texture) {
-        mesh_object_->textureCoord(triangle.texture_u[local],
-                                   1.0 - triangle.texture_v[local]);
-      } else {
-        const float z_colour =
-            std::clamp(0.45f + 0.07f * triangle.points[local].z, 0.25f, 0.95f);
-        mesh_object_->colour(
-            Ogre::ColourValue(z_colour, z_colour, z_colour, 0.18f));
-      }
-    }
-
-    appendLine(mesh_wire_object_, triangle.points[0], triangle.points[1], wire_colour);
-    appendLine(mesh_wire_object_, triangle.points[1], triangle.points[2], wire_colour);
-    appendLine(mesh_wire_object_, triangle.points[2], triangle.points[0], wire_colour);
-  }
-
-  mesh_object_->end();
-  mesh_wire_object_->end();
+  const std::vector<RenderTriangle> overlay_triangles =
+      collectRenderableMeshTriangles(render_data.overlay_mesh_vertices_,
+                                     render_data.overlay_mesh_polygons_,
+                                     cv::Mat(),
+                                     false);
+  renderMeshTriangles(overlay_mesh_object_,
+                      overlay_mesh_wire_object_,
+                      overlay_triangles,
+                      kOverlayMeshMaterial,
+                      kOverlayMeshWireMaterial,
+                      false,
+                      false,
+                      colourFromBytes(225, 165, 96, 0.08f),
+                      colourFromBytes(230, 150, 80));
 }
 
 void MinimalRvizDisplay::updatePointCloud(
@@ -1127,70 +1374,21 @@ void MinimalRvizDisplay::updateCameraView(
 
 void MinimalRvizDisplay::updateCameraInset(
     const MinimalRvizRenderData& render_data) {
-  if (!inset_scene_manager_ || !inset_camera_ || render_data.camera_image_.empty()) {
+  if (!inset_scene_manager_ || !inset_camera_) {
     return;
   }
-
-  if (render_data.camera_image_.channels() == 1) {
-    cv::cvtColor(render_data.camera_image_, inset_texture_cache_, cv::COLOR_GRAY2BGR);
-  } else if (render_data.camera_image_.channels() == 4) {
-    cv::cvtColor(render_data.camera_image_, inset_texture_cache_, cv::COLOR_BGRA2BGR);
-  } else {
-    inset_texture_cache_ = render_data.camera_image_.clone();
-  }
-
-  if (inset_texture_cache_.empty() || inset_texture_cache_.depth() != CV_8U ||
-      inset_texture_cache_.channels() != 3) {
-    return;
-  }
-
-  Ogre::Image ogre_image;
-  ogre_image.loadDynamicImage(inset_texture_cache_.data,
-                              inset_texture_cache_.cols,
-                              inset_texture_cache_.rows,
-                              Ogre::PF_B8G8R8);
-  const Ogre::String group =
-      Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME;
-  Ogre::TextureManager& texture_manager = Ogre::TextureManager::getSingleton();
-  if (!texture_manager.getByName(kInsetTextureName, group).isNull()) {
-    texture_manager.remove(kInsetTextureName, group);
-  }
-  Ogre::TexturePtr texture =
-      texture_manager.loadImage(kInsetTextureName, group, ogre_image);
-
-  Ogre::MaterialPtr material = getOrCreateMaterial(kInsetMaterial);
-  Ogre::Pass* pass = material->getTechnique(0)->getPass(0);
-  Ogre::TextureUnitState* texture_unit = nullptr;
-  if (pass->getNumTextureUnitStates() == 0) {
-    texture_unit = pass->createTextureUnitState();
-  } else {
-    texture_unit = pass->getTextureUnitState(0);
-  }
-  texture_unit->setTexture(texture);
-  texture_unit->setTextureAddressingMode(Ogre::TextureUnitState::TAM_CLAMP);
-
-  if (!inset_object_) {
-    inset_object_ =
-        inset_scene_manager_->createManualObject("MinimalRvizDisplayCameraInset");
-    inset_object_->setDynamic(true);
-    inset_scene_manager_->getRootSceneNode()->attachObject(inset_object_);
-  }
-
-  inset_object_->clear();
-  inset_object_->begin(kInsetMaterial, Ogre::RenderOperation::OT_TRIANGLE_LIST);
-  inset_object_->position(Ogre::Vector3(-1.0f, -1.0f, 0.0f));
-  inset_object_->textureCoord(0.0f, 1.0f);
-  inset_object_->position(Ogre::Vector3(1.0f, -1.0f, 0.0f));
-  inset_object_->textureCoord(1.0f, 1.0f);
-  inset_object_->position(Ogre::Vector3(1.0f, 1.0f, 0.0f));
-  inset_object_->textureCoord(1.0f, 0.0f);
-  inset_object_->position(Ogre::Vector3(-1.0f, -1.0f, 0.0f));
-  inset_object_->textureCoord(0.0f, 1.0f);
-  inset_object_->position(Ogre::Vector3(1.0f, 1.0f, 0.0f));
-  inset_object_->textureCoord(1.0f, 0.0f);
-  inset_object_->position(Ogre::Vector3(-1.0f, 1.0f, 0.0f));
-  inset_object_->textureCoord(0.0f, 0.0f);
-  inset_object_->end();
+  updateInsetQuad(inset_scene_manager_right_,
+                  render_data.camera_image_right_,
+                  kInsetRightMaterial,
+                  kInsetRightTextureName,
+                  &inset_texture_cache_right_,
+                  &inset_object_right_);
+  updateInsetQuad(inset_scene_manager_,
+                  render_data.camera_image_,
+                  kInsetMaterial,
+                  kInsetTextureName,
+                  &inset_texture_cache_,
+                  &inset_object_);
 }
 
 void MinimalRvizDisplay::createStaticScene() {

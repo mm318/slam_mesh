@@ -13,6 +13,7 @@
 
 #include "kimera-vio/visualizer/MinimalRvizVisualizer3D.h"
 
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -23,6 +24,7 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "kimera-vio/frontend/StereoVisionImuFrontend-definitions.h"
 #include "kimera-vio/utils/UtilsOpenCV.h"
 
 //! Defined in OpenCvVisualizer3D.cpp; reused here to keep mesh texturing
@@ -93,6 +95,142 @@ cv::Mat createMinimalRvizCameraInset(const Frame& ref_frame,
   }
 
   return inset_image;
+}
+
+bool getCvMeshVertex(const cv::Mat& vertices,
+                     const int row,
+                     cv::Point3f* vertex) {
+  CHECK_NOTNULL(vertex);
+  if (vertices.empty() || row < 0 || row >= vertices.rows ||
+      vertices.channels() != 3) {
+    return false;
+  }
+
+  if (vertices.depth() == CV_32F) {
+    *vertex = vertices.at<cv::Point3f>(row, 0);
+    return true;
+  }
+
+  if (vertices.depth() == CV_64F) {
+    const cv::Vec3d point = vertices.at<cv::Vec3d>(row, 0);
+    *vertex = cv::Point3f(static_cast<float>(point[0]),
+                          static_cast<float>(point[1]),
+                          static_cast<float>(point[2]));
+    return true;
+  }
+
+  return false;
+}
+
+double getCvMatEntryAsDouble(const cv::Mat& matrix, const int row, const int col) {
+  CHECK_GE(row, 0);
+  CHECK_GE(col, 0);
+  CHECK_LT(row, matrix.rows);
+  CHECK_LT(col, matrix.cols);
+  if (matrix.depth() == CV_64F) {
+    return matrix.at<double>(row, col);
+  }
+  if (matrix.depth() == CV_32F) {
+    return static_cast<double>(matrix.at<float>(row, col));
+  }
+  LOG(FATAL) << "Unsupported matrix depth for camera projection: "
+             << matrix.depth();
+  return 0.0;
+}
+
+bool projectWorldPointToInset(const cv::Affine3d& W_Pose_C,
+                              const cv::Mat& projection_matrix,
+                              const cv::Point3f& point_W,
+                              cv::Point2f* point_px) {
+  CHECK_NOTNULL(point_px);
+  if (projection_matrix.empty() || projection_matrix.rows < 3 ||
+      projection_matrix.cols < 3) {
+    return false;
+  }
+
+  const cv::Affine3d C_Pose_W = W_Pose_C.inv();
+  const cv::Vec3d point_C =
+      C_Pose_W * cv::Vec3d(point_W.x, point_W.y, point_W.z);
+  if (!std::isfinite(point_C[0]) || !std::isfinite(point_C[1]) ||
+      !std::isfinite(point_C[2]) || point_C[2] <= 1e-4) {
+    return false;
+  }
+
+  const double fx = getCvMatEntryAsDouble(projection_matrix, 0, 0);
+  const double fy = getCvMatEntryAsDouble(projection_matrix, 1, 1);
+  const double cx = getCvMatEntryAsDouble(projection_matrix, 0, 2);
+  const double cy = getCvMatEntryAsDouble(projection_matrix, 1, 2);
+  point_px->x = static_cast<float>(fx * point_C[0] / point_C[2] + cx);
+  point_px->y = static_cast<float>(fy * point_C[1] / point_C[2] + cy);
+  return std::isfinite(point_px->x) && std::isfinite(point_px->y);
+}
+
+void drawProjectedMeshInset(const cv::Mat& vertices,
+                            const cv::Mat& polygons,
+                            const cv::Affine3d& camera_pose,
+                            const cv::Mat& projection_matrix,
+                            const cv::Scalar& line_color,
+                            cv::Mat* inset_image) {
+  CHECK_NOTNULL(inset_image);
+  if (inset_image->empty() || vertices.empty() || polygons.empty() ||
+      polygons.rows < 4) {
+    return;
+  }
+
+  if (inset_image->channels() == 1) {
+    cv::cvtColor(*inset_image, *inset_image, cv::COLOR_GRAY2BGR);
+  } else if (inset_image->channels() == 4) {
+    cv::cvtColor(*inset_image, *inset_image, cv::COLOR_BGRA2BGR);
+  }
+
+  const int image_width = inset_image->cols;
+  const int image_height = inset_image->rows;
+  if (image_width <= 0 || image_height <= 0) {
+    return;
+  }
+
+  const size_t triangle_count = static_cast<size_t>(polygons.rows / 4);
+  for (size_t triangle_index = 0; triangle_index < triangle_count;
+       ++triangle_index) {
+    const int row = static_cast<int>(triangle_index * 4u);
+    if (polygons.at<int32_t>(row, 0) != 3) {
+      continue;
+    }
+
+    const int i0 = polygons.at<int32_t>(row + 1, 0);
+    const int i1 = polygons.at<int32_t>(row + 2, 0);
+    const int i2 = polygons.at<int32_t>(row + 3, 0);
+    cv::Point3f v0_W;
+    cv::Point3f v1_W;
+    cv::Point3f v2_W;
+    if (!getCvMeshVertex(vertices, i0, &v0_W) ||
+        !getCvMeshVertex(vertices, i1, &v1_W) ||
+        !getCvMeshVertex(vertices, i2, &v2_W)) {
+      continue;
+    }
+
+    cv::Point2f p0;
+    cv::Point2f p1;
+    cv::Point2f p2;
+    if (!projectWorldPointToInset(camera_pose, projection_matrix, v0_W, &p0) ||
+        !projectWorldPointToInset(camera_pose, projection_matrix, v1_W, &p1) ||
+        !projectWorldPointToInset(camera_pose, projection_matrix, v2_W, &p2)) {
+      continue;
+    }
+
+    const float min_x = std::min({p0.x, p1.x, p2.x});
+    const float max_x = std::max({p0.x, p1.x, p2.x});
+    const float min_y = std::min({p0.y, p1.y, p2.y});
+    const float max_y = std::max({p0.y, p1.y, p2.y});
+    if (max_x < 0.0f || max_y < 0.0f || min_x >= image_width ||
+        min_y >= image_height) {
+      continue;
+    }
+
+    cv::line(*inset_image, p0, p1, line_color, 1, cv::LINE_AA, 0);
+    cv::line(*inset_image, p1, p2, line_color, 1, cv::LINE_AA, 0);
+    cv::line(*inset_image, p2, p0, line_color, 1, cv::LINE_AA, 0);
+  }
 }
 
 }  // namespace
@@ -167,6 +305,31 @@ DisplayInputBase::UniquePtr MinimalRvizVisualizer3D::spinOnce(
   if (render_data.camera_image_.empty()) {
     render_data.camera_image_ =
         CHECK_NOTNULL(input.frontend_output_->getTrackingImage())->clone();
+  }
+
+  const auto stereo_output =
+      std::dynamic_pointer_cast<const StereoFrontendOutput>(
+          input.frontend_output_);
+  if (stereo_output && !render_data.mesh_vertices_.empty() &&
+      !render_data.mesh_polygons_.empty()) {
+    const cv::Affine3d right_camera_pose =
+        UtilsOpenCV::gtsamPose3ToCvAffine3d(
+            input.backend_output_->W_State_Blkf_.pose_.compose(
+                stereo_output->b_Pose_camR_rect_));
+    render_data.camera_pose_right_ = right_camera_pose;
+    const cv::Mat right_rectified =
+        stereo_output->stereo_frame_lkf_.isRectified()
+            ? stereo_output->stereo_frame_lkf_.getRightImgRectified()
+            : stereo_output->stereo_frame_lkf_.right_frame_.img_;
+    render_data.camera_image_right_ = right_rectified.clone();
+    static const cv::Scalar kMeshLineColor(0, 255, 0);
+    drawProjectedMeshInset(render_data.mesh_vertices_,
+                           render_data.mesh_polygons_,
+                           right_camera_pose,
+                           stereo_output->stereo_frame_lkf_.right_frame_
+                               .cam_param_.K_,
+                           kMeshLineColor,
+                           &render_data.camera_image_right_);
   }
 
   return output;

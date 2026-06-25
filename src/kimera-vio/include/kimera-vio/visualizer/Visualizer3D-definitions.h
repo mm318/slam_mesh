@@ -75,11 +75,15 @@ struct MinimalRvizRenderData {
   cv::Mat mesh_colors_;
   cv::Mat mesh_tcoords_;
   cv::Mat mesh_texture_;
+  cv::Mat overlay_mesh_vertices_;
+  cv::Mat overlay_mesh_polygons_;
   cv::Mat point_cloud_;
   cv::Mat point_colors_;
   std::vector<cv::Affine3d> trajectory_poses_;
   cv::Affine3d camera_pose_ = cv::Affine3d::Identity();
+  cv::Affine3d camera_pose_right_ = cv::Affine3d::Identity();
   cv::Mat camera_image_;
+  cv::Mat camera_image_right_;
 };
 
 struct VisualizerInput : public PipelinePayload {

@@ -3,7 +3,9 @@
 This workspace contains a local source build of Kimera-VIO and the requested
 source dependencies.  The build was done on Ubuntu 26.04 with GCC 15.2.0,
 CMake 4.2.3, OpenCV 4.10.0 from apt, Boost 1.90.0 from apt, and Eigen 3.4.0
-from apt.
+from apt. It also contains a local direct dense stereo TSDF test path that
+plugs Kimera-VIO into `voxblox` core directly, without going through any ROS
+interface.
 
 ## Layout
 
@@ -12,6 +14,8 @@ from apt.
 - `install/` - local install prefix for source-built libraries, headers, and
   runtime assets
 - `install/bin/stereoVIOEuroc` - installed EuRoC stereo VIO executable
+- `install/bin/stereoVIOEurocDenseTsdf` - installed direct dense stereo TSDF
+  executable
 - `install/params/` - installed Kimera-VIO parameter files
 - `install/datasets/Euroc/V1_01_easy` - target location for the downloaded and
   yamelized EuRoC example dataset
@@ -30,6 +34,11 @@ also resolved relative to the executable location:
 ./install/bin/stereoVIOEuroc --help
 ```
 
+The installed `install/bin/stereoVIOEurocDenseTsdf` executable uses the same
+default asset lookup and writes a dense mesh PLY to
+`/tmp/kimera_dense_tsdf_mesh.ply` unless `--dense_tsdf_mesh_output` is
+overridden.
+
 For downstream CMake projects, use:
 
 ```bash
@@ -45,6 +54,9 @@ For downstream CMake projects, use:
 | [MIT-SPARK/Kimera-RPGO](https://github.com/MIT-SPARK/Kimera-RPGO) | `src/Kimera-RPGO` | latest cloned HEAD `d28b4df0570d642a2bb00e511344ce1110f87519` |
 | [dorian3d/DBoW2](https://github.com/dorian3d/DBoW2) | `src/DBoW2` | latest cloned HEAD `3924753db6145f12618e7de09b7e6b258db93c6e` |
 | [laurentkneip/opengv](https://github.com/laurentkneip/opengv) | `src/opengv` | latest cloned HEAD `91f4b19c73450833a40e463ad3648aae80b3a7f3` |
+| [ethz-asl/voxblox](https://github.com/ethz-asl/voxblox) | `src/voxblox` | latest cloned HEAD `c8066b04075d2fee509de295346b1c0b788c4f38` |
+| [ethz-asl/minkindr](https://github.com/ethz-asl/minkindr) | `src/minkindr` | latest cloned HEAD `564f12639a8447d4d3e5e7707851424302941056` |
+| [MIT-SPARK/Kimera-Semantics](https://github.com/MIT-SPARK/Kimera-Semantics) | `src/Kimera-Semantics` | latest cloned HEAD `1ed69c61f4d1d71a812336574ef298e6210ebcd2` |
 
 ## Apt Dependencies
 
@@ -72,6 +84,8 @@ sudo apt-get install -y --no-install-recommends \
   libgflags-dev \
   libgoogle-glog-dev \
   libeigen3-dev \
+  libprotobuf-dev \
+  protobuf-compiler \
   qtbase5-dev \
   libqt5opengl5-dev \
   libogre-1.12-dev
@@ -96,10 +110,12 @@ Top-level apt package versions recorded after installation:
 | `libopencv-dev` | `4.10.0+dfsg-7ubuntu5` |
 | `libogre-1.12-dev` | `1.12.10+dfsg2-9` |
 | `libpng-dev` | `1.6.57-1` |
+| `libprotobuf-dev` | `3.21.12-15ubuntu1` |
 | `libqt5opengl5-dev` | `5.15.18+dfsg-1ubuntu1` |
 | `libtbb-dev` | `2022.3.0-2` |
 | `libtiff-dev` | `4.7.0-3ubuntu4` |
 | `libvtk9-dev` | `9.5.2+dfsg4-3ubuntu1` |
+| `protobuf-compiler` | `3.21.12-15ubuntu1` |
 | `qtbase5-dev` | `5.15.18+dfsg-1ubuntu1` |
 | `pkg-config` | `2.5.1-4` |
 | `unzip` | `6.0-29ubuntu1` |
@@ -200,6 +216,19 @@ download was disabled to keep Kimera-VIO's own configure step offline, so
 `install/vocabulary/ORBvoc.yml` is only copied if that file already exists in
 `src/kimera-vio/vocabulary`.
 
+Local Kimera-VIO changes for the dense mesh test:
+
+- added `install/bin/stereoVIOEurocDenseTsdf`
+- added local `voxblox` core build inside `src/kimera-vio/CMakeLists.txt`
+  using generated protobuf sources plus selected `voxblox` library sources
+- added direct callback bridge from Kimera-VIO stereo/frontend/backend outputs
+  into dense stereo disparity, depth backprojection, and TSDF integration
+- kept this path non-ROS; it uses Kimera-VIO, `voxblox`, and `minkindr`
+  directly
+
+Current scope of that direct path: dense geometric TSDF only. Semantic label
+fusion from Kimera-Semantics is not wired yet.
+
 ## Running stereoVIOEuroc
 
 After the top-level build has completed, the installed executable can be run
@@ -259,6 +288,84 @@ To run a different EuRoC dataset or parameter set, override the paths:
   --use_lcd=0
 ```
 
+## Running Dense Mesh Test
+
+`stereoVIOEurocDenseTsdf` runs the normal stereo Kimera-VIO pipeline, but on
+each keyframe it also:
+
+- computes dense stereo disparity with Kimera-VIO's existing `StereoMatcher`
+- converts disparity to 3D points with `StereoCamera`
+- fuses those points directly into a `voxblox::TsdfMap`
+- caches the current dense TSDF mesh for visualization
+- writes final mesh as PLY on shutdown
+
+When visualization is enabled with `display_type: 2`, the `MinimalRvizDisplay`
+now shows both mesh products at once:
+
+- the original Kimera-VIO projective mesh stays as the main textured mesh with
+  gray wireframe edges
+- the dense `voxblox` TSDF mesh is overlaid in the same 3D scene with amber
+  wireframe edges
+
+It uses the same installed EuRoC defaults as `stereoVIOEuroc`:
+
+- `--params_folder_path=install/params/Euroc`
+- `--dataset_path=install/datasets/Euroc/V1_01_easy`
+- `--vocabulary_path=install/vocabulary/ORBvoc.yml`
+
+Dense TSDF-specific flags added by this executable:
+
+- `--dense_tsdf_mesh_output` default `/tmp/kimera_dense_tsdf_mesh.ply`
+- `--dense_tsdf_voxel_size` default `0.05`
+- `--dense_tsdf_voxels_per_side` default `16`
+- `--dense_tsdf_truncation_distance` default `-1.0` meaning `4 * voxel_size`
+- `--dense_tsdf_method` default `fast`
+- `--dense_tsdf_pixel_stride` default `2`
+- `--dense_tsdf_max_depth_m` default `10.0`
+- `--dense_tsdf_threads` default `4`
+
+Viewer smoke run with both sparse and dense meshes overlaid:
+
+```bash
+xvfb-run -a ./install/bin/stereoVIOEurocDenseTsdf \
+  --logtostderr=1 \
+  --log_prefix=0 \
+  --final_k=120 \
+  --dense_tsdf_mesh_output=/tmp/kimera_dense_tsdf_mesh_120.ply
+```
+
+Interactive bounded viewer run with the new dual-mesh visualization:
+
+```bash
+./install/bin/stereoVIOEurocDenseTsdf \
+  --logtostderr=1 \
+  --log_prefix=0 \
+  --final_k=120 \
+  --dense_tsdf_mesh_output=/tmp/kimera_dense_tsdf_mesh_120.ply
+```
+
+Full dense mesh test on the installed `V1_01_easy` sequence with the same
+viewer path:
+
+```bash
+./install/bin/stereoVIOEurocDenseTsdf \
+  --logtostderr=1 \
+  --log_prefix=0 \
+  --final_k=900 \
+  --dense_tsdf_mesh_output=/tmp/kimera_dense_tsdf_mesh_900.ply
+```
+
+Observed outputs from the verified runs in this workspace:
+
+- `/tmp/kimera_dense_tsdf_mesh_120.ply` - about `1.8M`, `22148` vertices,
+  `22817` faces
+- `/tmp/kimera_dense_tsdf_mesh_900.ply` - about `46M`, `554878` vertices,
+  `506011` faces
+
+The intended usage for this path is with `MinimalRvizDisplay` enabled, so the
+projective Kimera mesh and dense `voxblox` TSDF mesh can be compared live in
+the same 3D view.
+
 ## Verification
 
 The source builds completed and installed these primary artifacts:
@@ -270,6 +377,7 @@ The source builds completed and installed these primary artifacts:
 - `install/lib/libKimeraRPGO.so`
 - `install/lib/libkimera_vio.so`
 - `install/bin/stereoVIOEuroc`
+- `install/bin/stereoVIOEurocDenseTsdf`
 - `install/params/Euroc/PipelineParams.yaml`
 - `install/datasets/Euroc/V1_01_easy/mav0/imu0/data.csv`
 
@@ -283,6 +391,18 @@ xvfb-run -a ./install/bin/stereoVIOEuroc \
   --logtostderr=1 --log_prefix=0 --final_k=120
 xvfb-run -a ./install/bin/stereoVIOEuroc \
   --logtostderr=1 --log_prefix=0 --final_k=900
+xvfb-run -a ./install/bin/stereoVIOEurocDenseTsdf \
+  --logtostderr=1 --log_prefix=0 \
+  --final_k=120 \
+  --dense_tsdf_mesh_output=/tmp/kimera_dense_tsdf_mesh_120.ply
+./install/bin/stereoVIOEurocDenseTsdf \
+  --logtostderr=1 --log_prefix=0 \
+  --final_k=120 \
+  --dense_tsdf_mesh_output=/tmp/kimera_dense_tsdf_mesh_120.ply
+./install/bin/stereoVIOEurocDenseTsdf \
+  --logtostderr=1 --log_prefix=0 \
+  --final_k=900 \
+  --dense_tsdf_mesh_output=/tmp/kimera_dense_tsdf_mesh_900.ply
 ```
 
 `ldd` resolves the local Kimera, GTSAM, Kimera-RPGO, and DBoW2 libraries from
@@ -293,5 +413,11 @@ gflags' normal nonzero help status. Running the executable without arguments
 loads `install/params/Euroc` and expects
 `install/datasets/Euroc/V1_01_easy`. The bounded `stereoVIOEuroc` smoke runs
 completed successfully under Xvfb with the `MinimalRvizDisplay` Ogre backend.
-Project test suites were not run; GTSAM tests and Kimera-VIO tests were
-disabled in the build configuration.
+The bounded `stereoVIOEurocDenseTsdf` viewer smoke run also completed under
+Xvfb, exercising the dual-mesh `MinimalRvizDisplay` path that overlays the
+projective Kimera mesh and the dense `voxblox` TSDF mesh. The direct dense TSDF
+runs completed successfully without ROS, produced PLY meshes in `/tmp`, and
+exercised the local `voxblox` bridge path from Kimera-VIO keyframes and backend
+poses while using the same viewer-enabled executable path shown above. Project
+test suites were not run; GTSAM tests and Kimera-VIO tests were disabled in
+the build configuration.

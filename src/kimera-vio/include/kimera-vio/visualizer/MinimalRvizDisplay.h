@@ -30,6 +30,7 @@ class ManualObject;
 class RenderWindow;
 class Root;
 class SceneManager;
+class Viewport;
 }  // namespace Ogre
 
 namespace VIO {
@@ -63,6 +64,7 @@ class MinimalRvizDisplay final : public DisplayBase {
   void handleViewerInput();
   void createStaticScene();
   void updateTexture(const MinimalRvizRenderData& render_data);
+  void updateInsetViewportLayout();
 
  private:
   ShutdownPipelineCallback shutdown_pipeline_cb_;
@@ -85,11 +87,17 @@ class MinimalRvizDisplay final : public DisplayBase {
   Ogre::RenderWindow* render_window_;
   Ogre::SceneManager* scene_manager_;
   Ogre::SceneManager* inset_scene_manager_;
+  Ogre::SceneManager* inset_scene_manager_right_;
   Ogre::Camera* camera_;
   Ogre::Camera* inset_camera_;
+  Ogre::Camera* inset_camera_right_;
+  Ogre::Viewport* inset_viewport_;
+  Ogre::Viewport* inset_viewport_right_;
   Ogre::Light* light_;
   Ogre::ManualObject* mesh_object_;
   Ogre::ManualObject* mesh_wire_object_;
+  Ogre::ManualObject* overlay_mesh_object_;
+  Ogre::ManualObject* overlay_mesh_wire_object_;
   Ogre::ManualObject* point_cloud_object_;
   Ogre::ManualObject* trajectory_object_;
   Ogre::ManualObject* frustum_object_;
@@ -97,9 +105,11 @@ class MinimalRvizDisplay final : public DisplayBase {
   Ogre::ManualObject* ground_plane_object_;
   Ogre::ManualObject* grid_object_;
   Ogre::ManualObject* inset_object_;
+  Ogre::ManualObject* inset_object_right_;
 
   cv::Mat texture_cache_;
   cv::Mat inset_texture_cache_;
+  cv::Mat inset_texture_cache_right_;
   void* x_display_;
   unsigned long x_window_;
 };
