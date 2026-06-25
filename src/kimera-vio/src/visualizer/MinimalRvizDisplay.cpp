@@ -536,6 +536,30 @@ bool computeSceneBounds(const MinimalRvizRenderData& render_data,
   return true;
 }
 
+bool hasBootstrapSceneGeometry(const MinimalRvizRenderData& render_data,
+                               const Ogre::Real radius) {
+  constexpr size_t kMinPointCloudPoints = 64u;
+  constexpr size_t kMinTrajectoryPoses = 12u;
+  constexpr Ogre::Real kMinTrajectoryRadius = 2.0f;
+
+  if (!render_data.overlay_mesh_polygons_.empty() &&
+      render_data.overlay_mesh_polygons_.rows >= 4) {
+    return true;
+  }
+  if (!render_data.mesh_polygons_.empty() &&
+      render_data.mesh_polygons_.rows >= 4) {
+    return true;
+  }
+  if (render_data.point_cloud_.total() >= kMinPointCloudPoints) {
+    return true;
+  }
+  if (render_data.trajectory_poses_.size() >= kMinTrajectoryPoses &&
+      radius >= kMinTrajectoryRadius) {
+    return true;
+  }
+  return false;
+}
+
 double clampPitch(const double pitch) {
   constexpr double kMinPitch = -1.25;
   constexpr double kMaxPitch = 1.25;
@@ -1352,11 +1376,9 @@ void MinimalRvizDisplay::updateCameraView(
 
   Ogre::Vector3 target;
   Ogre::Real radius = 4.0f;
-  if (!computeSceneBounds(render_data, &target, &radius)) {
-    if (render_data.trajectory_poses_.empty()) {
-      return;
-    }
-    target = toOgre(poseTranslation(render_data.camera_pose_));
+  if (!computeSceneBounds(render_data, &target, &radius) ||
+      !hasBootstrapSceneGeometry(render_data, radius)) {
+    return;
   }
 
   Ogre::Vector3 view_direction(-0.85f, -1.0f, 0.42f);
