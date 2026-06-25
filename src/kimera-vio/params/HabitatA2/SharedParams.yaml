@@ -1,0 +1,56 @@
+%YAML:1.0
+habitat_root: /home/gpu_work/habitat-sim
+scene_relative_path: data/scene_datasets/habitat-test-scenes/apartment_1.glb
+
+action_rate_hz: 60.0
+move_speed_mps: 4.2
+look_speed_deg_per_sec: 54.0
+
+camera_rate_hz: 20.0
+imu_rate_hz: 200.0
+odom_rate_hz: 200.0
+
+resolution: [720, 480]
+intrinsics: [415.69219381653056, 415.69219381653056, 360.0, 240.0]
+hfov_deg: 81.78678929826181
+near_plane_m: 0.1
+far_plane_m: 1000.0
+sensor_height_m: 1.5
+stereo_baseline_m: 0.1
+gravity_mps2: [0.0, 0.0, -9.81]
+
+imu_T_BS:
+  cols: 4
+  rows: 4
+  data: [1.0, 0.0, 0.0, 0.0,
+         0.0, 1.0, 0.0, 0.0,
+         0.0, 0.0, 1.0, 0.0,
+         0.0, 0.0, 0.0, 1.0]
+
+left_camera_T_BS:
+  cols: 4
+  rows: 4
+  data: [0.0, 0.0, 1.0, 0.0,
+         -1.0, 0.0, 0.0, 0.05,
+          0.0, -1.0, 0.0, 0.0,
+          0.0, 0.0, 0.0, 1.0]
+
+right_camera_T_BS:
+  cols: 4
+  rows: 4
+  data: [0.0, 0.0, 1.0, 0.0,
+         -1.0, 0.0, 0.0, -0.05,
+          0.0, -1.0, 0.0, 0.0,
+          0.0, 0.0, 0.0, 1.0]
+
+odom_T_BS:
+  cols: 4
+  rows: 4
+  data: [1.0, 0.0, 0.0, 0.0,
+         0.0, 1.0, 0.0, 0.0,
+         0.0, 0.0, 1.0, 0.0,
+         0.0, 0.0, 0.0, 1.0]
+
+odomPositionPrecision: 1.0e-3
+odomRotationPrecision: 1.0e-4
+odomVelPrecision: 1.0e-2

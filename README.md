@@ -1,11 +1,15 @@
 # Kimera-VIO Build Notes
 
 This workspace contains a local source build of Kimera-VIO and the requested
-source dependencies.  The build was done on Ubuntu 26.04 with GCC 15.2.0,
+source dependencies. The build was done on Ubuntu 26.04 with GCC 15.2.0,
 CMake 4.2.3, OpenCV 4.10.0 from apt, Boost 1.90.0 from apt, and Eigen 3.4.0
-from apt. It also contains a local direct dense stereo TSDF test path that
-plugs Kimera-VIO into `voxblox` core directly, without going through any ROS
-interface.
+from apt. It also contains:
+
+- a local direct dense stereo TSDF path that plugs Kimera-VIO into `voxblox`
+  core directly, without any ROS interface
+- a local Habitat-Sim bridge executable that renders interactive stereo views,
+  feeds those stereo frames plus synthesized IMU/odometry into Kimera-VIO, and
+  runs the `MinimalRvizDisplay` window in parallel against the same motion
 
 ## Layout
 
@@ -16,7 +20,11 @@ interface.
 - `install/bin/stereoVIOEuroc` - installed EuRoC stereo VIO executable
 - `install/bin/stereoVIOEurocDenseTsdf` - installed direct dense stereo TSDF
   executable
+- `install/bin/stereoVIOHabitatViewer` - installed Habitat-Sim interactive
+  stereo viewer bridge executable
 - `install/params/` - installed Kimera-VIO parameter files
+- `install/params/HabitatA2` - installed shared Habitat/Kimera A2-style
+  parameter set and default flagfiles for the Habitat bridge
 - `install/datasets/Euroc/V1_01_easy` - target location for the downloaded and
   yamelized EuRoC example dataset
 
@@ -39,6 +47,20 @@ default asset lookup and writes a dense mesh PLY to
 `/tmp/kimera_dense_tsdf_mesh.ply` unless `--dense_tsdf_mesh_output` is
 overridden.
 
+The installed `install/bin/stereoVIOHabitatViewer` executable also resolves
+its default assets relative to the executable location:
+
+| Flag | Default path |
+| --- | --- |
+| `--params_folder_path` | `install/params/HabitatA2` |
+| `--habitat_shared_params_path` | `install/params/HabitatA2/SharedParams.yaml` |
+| `--vocabulary_path` | `install/vocabulary/ORBvoc.yml` |
+
+`SharedParams.yaml` is the single source of truth for the Habitat bridge. It
+contains the current A2-style camera intrinsics, stereo baseline, rates,
+extrinsics, and default scene selection. In this workspace it points at
+`apartment_1.glb` inside the Habitat-Sim `habitat-test-scenes` dataset.
+
 For downstream CMake projects, use:
 
 ```bash
@@ -57,6 +79,18 @@ For downstream CMake projects, use:
 | [ethz-asl/voxblox](https://github.com/ethz-asl/voxblox) | `src/voxblox` | latest cloned HEAD `c8066b04075d2fee509de295346b1c0b788c4f38` |
 | [ethz-asl/minkindr](https://github.com/ethz-asl/minkindr) | `src/minkindr` | latest cloned HEAD `564f12639a8447d4d3e5e7707851424302941056` |
 | [MIT-SPARK/Kimera-Semantics](https://github.com/MIT-SPARK/Kimera-Semantics) | `src/Kimera-Semantics` | latest cloned HEAD `1ed69c61f4d1d71a812336574ef298e6210ebcd2` |
+
+The Habitat bridge code is local under `src/kimera-vio`, but it links against
+an existing Habitat-Sim checkout and build already present on this machine:
+
+- source checkout: `/home/gpu_work/habitat-sim`
+- editable build tree: `/home/gpu_work/habitat-sim/build/cp312-cp312-linux_x86_64`
+
+Those paths are the current defaults in `src/kimera-vio/CMakeLists.txt`. If
+the Habitat-Sim checkout moves, override them with
+`-DHABITAT_SIM_ROOT=/path/to/habitat-sim` and
+`-DHABITAT_SIM_BUILD_DIR=/path/to/habitat-sim/build/...` when configuring
+`src/kimera-vio`.
 
 ## Apt Dependencies
 
@@ -201,10 +235,20 @@ cmake -S src/kimera-vio -B build/kimera-vio \
   -DCMAKE_INSTALL_PREFIX="$PWD/install" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$PWD/install" \
+  -DHABITAT_SIM_ROOT=/home/gpu_work/habitat-sim \
+  -DHABITAT_SIM_BUILD_DIR=/home/gpu_work/habitat-sim/build/cp312-cp312-linux_x86_64 \
   -DKIMERA_BUILD_TESTS=OFF \
   -DKIMERA_DOWNLOAD_VOCABULARY=OFF
 cmake --build build/kimera-vio --parallel 8
 cmake --install build/kimera-vio
+```
+
+If you build `src/kimera-vio` directly instead of using the top-level
+superbuild, also run this once so `install/params/` and the EuRoC runtime
+assets are refreshed from the source tree:
+
+```bash
+cmake --build build --target kimera_runtime_assets --parallel 8
 ```
 
 The top-level build installs Kimera-VIO runtime assets into `install/`: the
@@ -219,10 +263,21 @@ download was disabled to keep Kimera-VIO's own configure step offline, so
 Local Kimera-VIO changes for the dense mesh test:
 
 - added `install/bin/stereoVIOEurocDenseTsdf`
+- added `install/bin/stereoVIOHabitatViewer`
 - added local `voxblox` core build inside `src/kimera-vio/CMakeLists.txt`
   using generated protobuf sources plus selected `voxblox` library sources
 - added direct callback bridge from Kimera-VIO stereo/frontend/backend outputs
   into dense stereo disparity, depth backprojection, and TSDF integration
+- added `src/kimera-vio/examples/KimeraVIOHabitat.cpp`, which:
+  - launches Habitat-Sim viewer with left/right stereo sensors
+  - synthesizes IMU and external odometry from interactive rig motion
+  - feeds live stereo plus motion into Kimera-VIO
+  - runs `MinimalRvizDisplay` on a separate worker thread at same time
+- added `src/kimera-vio/examples/HabitatStaticPlugins.cpp` for local static
+  Magnum plugin registration
+- added `src/kimera-vio/params/HabitatA2/SharedParams.yaml` as single
+  Habitat/Kimera source of truth for camera, baseline, rates, scene, and
+  extrinsics
 - kept this path non-ROS; it uses Kimera-VIO, `voxblox`, and `minkindr`
   directly
 
@@ -366,6 +421,88 @@ The intended usage for this path is with `MinimalRvizDisplay` enabled, so the
 projective Kimera mesh and dense `voxblox` TSDF mesh can be compared live in
 the same 3D view.
 
+## Running Habitat Viewer Bridge
+
+`stereoVIOHabitatViewer` starts two windows at once:
+
+- Habitat-Sim interactive stereo viewer
+- Kimera `MinimalRvizDisplay` window following same motion and using same live
+  stereo images for the insets
+
+The Habitat viewer owns the motion. The bridge synthesizes IMU and external
+odometry from the interactive rig pose, pushes left/right stereo frames into
+Kimera-VIO, overlays the original projective mesh plus dense TSDF mesh in the
+RViz-style view, and also overlays both meshes on the two fixed-size inset
+camera views.
+
+The single source of truth for this path is:
+
+- source tree: `src/kimera-vio/params/HabitatA2/SharedParams.yaml`
+- installed path: `install/params/HabitatA2/SharedParams.yaml`
+
+That YAML currently holds A2-style values:
+
+- resolution `720x480`
+- intrinsics `[415.69219381653056, 415.69219381653056, 360.0, 240.0]`
+- stereo baseline `0.1 m`
+- camera rate `20 Hz`
+- IMU rate `200 Hz`
+- odometry rate `200 Hz`
+- default scene `data/scene_datasets/habitat-test-scenes/apartment_1.glb`
+  under `/home/gpu_work/habitat-sim`
+
+Default interactive run from installed binary:
+
+```bash
+./install/bin/stereoVIOHabitatViewer --logtostderr=1 --log_prefix=0
+```
+
+Bounded smoke run with both windows active:
+
+```bash
+xvfb-run -a ./install/bin/stereoVIOHabitatViewer \
+  --logtostderr=1 \
+  --log_prefix=0 \
+  --habitat_max_frames=40 \
+  --dense_tsdf_mesh_output=/tmp/kimera_habitat_final_smoke.ply
+```
+
+Override scene while keeping same shared params:
+
+```bash
+./install/bin/stereoVIOHabitatViewer \
+  --logtostderr=1 \
+  --log_prefix=0 \
+  --habitat_scene=data/scene_datasets/habitat-test-scenes/van-gogh-room.glb
+```
+
+Point bridge at different shared-param file:
+
+```bash
+./install/bin/stereoVIOHabitatViewer \
+  --logtostderr=1 \
+  --log_prefix=0 \
+  --habitat_shared_params_path=/path/to/SharedParams.yaml \
+  --params_folder_path=/path/to/HabitatParamsFolder
+```
+
+Interactive controls in Habitat window:
+
+- `W/A/S/D` move
+- `Z/X` move down/up
+- arrow keys look
+- left or right mouse drag look
+- `H` print controls
+- `Esc` quit
+
+Expected startup warning for `apartment_1.glb`:
+
+- Habitat reports missing semantic annotations or missing `.scn` sidecar. That
+  dataset does not ship semantics; geometric rendering still works.
+- If the initial view is too texture-poor for Kimera bootstrap, the bridge now
+  skips those startup stereo frames instead of crashing. Adjust with
+  `--habitat_bootstrap_min_corners`, or set it to `0` to disable that guard.
+
 ## Verification
 
 The source builds completed and installed these primary artifacts:
@@ -378,7 +515,9 @@ The source builds completed and installed these primary artifacts:
 - `install/lib/libkimera_vio.so`
 - `install/bin/stereoVIOEuroc`
 - `install/bin/stereoVIOEurocDenseTsdf`
+- `install/bin/stereoVIOHabitatViewer`
 - `install/params/Euroc/PipelineParams.yaml`
+- `install/params/HabitatA2/SharedParams.yaml`
 - `install/datasets/Euroc/V1_01_easy/mav0/imu0/data.csv`
 
 Smoke checks run:
@@ -403,6 +542,10 @@ xvfb-run -a ./install/bin/stereoVIOEurocDenseTsdf \
   --logtostderr=1 --log_prefix=0 \
   --final_k=900 \
   --dense_tsdf_mesh_output=/tmp/kimera_dense_tsdf_mesh_900.ply
+xvfb-run -a ./install/bin/stereoVIOHabitatViewer \
+  --logtostderr=1 --log_prefix=0 \
+  --habitat_max_frames=40 \
+  --dense_tsdf_mesh_output=/tmp/kimera_habitat_final_smoke.ply
 ```
 
 `ldd` resolves the local Kimera, GTSAM, Kimera-RPGO, and DBoW2 libraries from
@@ -421,3 +564,8 @@ exercised the local `voxblox` bridge path from Kimera-VIO keyframes and backend
 poses while using the same viewer-enabled executable path shown above. Project
 test suites were not run; GTSAM tests and Kimera-VIO tests were disabled in
 the build configuration.
+
+The bounded `stereoVIOHabitatViewer` smoke run also completed under Xvfb. It
+ran the Habitat viewer bridge with external odometry enabled, exercised the
+dual-window path, integrated `13` dense TSDF keyframes (`1014767` points,
+`67` TSDF blocks), and wrote `/tmp/kimera_habitat_final_smoke.ply`.

@@ -38,6 +38,7 @@ find_package(Eigen3 REQUIRED)
 find_package(PkgConfig REQUIRED)
 find_package(Protobuf REQUIRED)
 find_package(Threads REQUIRED)
+find_package(OpenMP REQUIRED)
 pkg_check_modules(OGRE REQUIRED IMPORTED_TARGET OGRE)
 pkg_get_variable(OGRE_PLUGIN_DIR OGRE plugindir)
 find_package(X11 QUIET)
@@ -254,9 +255,121 @@ target_link_libraries(stereoVIOEurocDenseTsdf
   PUBLIC
     kimera_vio::kimera_vio
     kimera_voxblox_core)
+
+set(HABITAT_SIM_ROOT "/home/gpu_work/habitat-sim" CACHE PATH
+    "Path to the Habitat-Sim checkout used for the interactive viewer bridge.")
+set(HABITAT_SIM_BUILD_DIR
+    "${HABITAT_SIM_ROOT}/build/cp312-cp312-linux_x86_64" CACHE PATH
+    "Path to the Habitat-Sim editable build tree.")
+set(HABITAT_SIM_LIB_DIR
+    "${HABITAT_SIM_BUILD_DIR}/RelWithDebInfo/lib" CACHE PATH
+    "Path to the Habitat-Sim built static libraries.")
+option(KIMERA_BUILD_HABITAT_VIEWER
+       "Build the Habitat-Sim driven Kimera viewer bridge." ON)
+
+if(KIMERA_BUILD_HABITAT_VIEWER)
+  find_library(HABITAT_EGL_LIBRARY EGL REQUIRED)
+  find_library(HABITAT_OPENGL_LIBRARY OpenGL REQUIRED)
+  find_library(HABITAT_RT_LIBRARY rt REQUIRED)
+
+  set(HABITAT_SIM_INCLUDE_DIRS
+    "${HABITAT_SIM_ROOT}/src"
+    "${HABITAT_SIM_BUILD_DIR}"
+    "${HABITAT_SIM_ROOT}/src/deps/magnum/src"
+    "${HABITAT_SIM_BUILD_DIR}/deps/magnum/src"
+    "${HABITAT_SIM_ROOT}/src/deps/corrade/src"
+    "${HABITAT_SIM_BUILD_DIR}/deps/corrade/src"
+    "${HABITAT_SIM_ROOT}/src/deps/magnum-plugins/src"
+    "${HABITAT_SIM_BUILD_DIR}/deps/magnum-plugins/src"
+    "${HABITAT_SIM_ROOT}/src/deps/magnum-integration/src"
+    "${HABITAT_SIM_BUILD_DIR}/deps/magnum-integration/src"
+    "${HABITAT_SIM_ROOT}/src/deps/glfw/include"
+    "${HABITAT_SIM_ROOT}/src/deps/atomic_wait"
+    "${HABITAT_SIM_ROOT}/src/deps/magnum-plugins/src/external/basis-uncrapifier/put-this-on-include-path"
+    "${HABITAT_SIM_ROOT}/src/deps"
+    "${HABITAT_SIM_ROOT}/src/deps/tinyxml2"
+    "${HABITAT_SIM_ROOT}/src/deps/rapidjson/include"
+    "${HABITAT_SIM_ROOT}/src/deps/bullet3/src")
+
+  set(HABITAT_SIM_LINK_LIBS
+    "${HABITAT_SIM_LIB_DIR}/libhabitat_sim.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumDebugTools.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumGlfwApplication.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumText.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/importers/libBasisImporter.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/importers/libGltfImporter.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/importers/libKtxImporter.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/importers/libStanfordImporter.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/importers/libStbImageImporter.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/imageconverters/libStbImageConverter.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/fonts/libStbTrueTypeFont.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/importers/libUfbxImporter.a"
+    "${HABITAT_SIM_LIB_DIR}/libCorradeTestSuite.a"
+    "${HABITAT_SIM_LIB_DIR}/libgfx_batch.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/importers/libAnySceneImporter.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumMaterialTools.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumSceneTools.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/importers/libPrimitiveImporter.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumPrimitives.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/imageconverters/libAnyImageConverter.a"
+    "${HABITAT_SIM_LIB_DIR}/libtinyxml2.a"
+    "${HABITAT_SIM_LIB_DIR}/libDetour.a"
+    "${HABITAT_SIM_LIB_DIR}/libRecast.a"
+    "${HABITAT_SIM_LIB_DIR}/libatomic_wait.a"
+    OpenMP::OpenMP_CXX
+    "${HABITAT_SIM_LIB_DIR}/libMagnumWindowlessEglApplication.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumBulletIntegration.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumSceneGraph.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumShaders.a"
+    "${HABITAT_SIM_LIB_DIR}/libBulletDynamics.a"
+    "${HABITAT_SIM_LIB_DIR}/libBulletCollision.a"
+    "${HABITAT_SIM_LIB_DIR}/libLinearMath.a"
+    "${HABITAT_SIM_LIB_DIR}/libglfw3.a"
+    "${HABITAT_RT_LIBRARY}"
+    m
+    "${HABITAT_EGL_LIBRARY}"
+    "${HABITAT_SIM_LIB_DIR}/libzstd.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumText.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumTextureTools.a"
+    "${HABITAT_SIM_LIB_DIR}/magnum/importers/libAnyImageImporter.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumMeshTools.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumGL.a"
+    "${HABITAT_OPENGL_LIBRARY}"
+    "${HABITAT_SIM_LIB_DIR}/libMagnumTrade.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnum.a"
+    "${HABITAT_SIM_LIB_DIR}/libCorradePluginManager.a"
+    "${HABITAT_SIM_LIB_DIR}/libCorradeUtility.a"
+    ${CMAKE_DL_LIBS}
+    Threads::Threads)
+
+  add_executable(stereoVIOHabitatViewer
+    ./examples/KimeraVIOHabitat.cpp
+    ./examples/HabitatStaticPlugins.cpp)
+  target_include_directories(stereoVIOHabitatViewer
+    PRIVATE
+      ${HABITAT_SIM_INCLUDE_DIRS})
+  target_compile_definitions(stereoVIOHabitatViewer
+    PRIVATE
+      BT_DISABLE_CONVEX_CONCAVE_EARLY_OUT=1
+      BT_ENABLE_PROFILE=1
+      BASISD_SUPPORT_BC7_MODE6_OPAQUE_ONLY=0
+      BASISD_SUPPORT_ATC=0
+      BASISD_SUPPORT_FXT1=0
+      BASISD_SUPPORT_PVRTC2=0)
+  target_link_libraries(stereoVIOHabitatViewer
+    PUBLIC
+      kimera_vio::kimera_vio
+      kimera_voxblox_core
+      ${HABITAT_SIM_LINK_LIBS})
+endif()
+
 set(_kimera_vio_install_rpath "$ORIGIN;$ORIGIN/../lib")
 set_target_properties(${PROJECT_NAME} stereoVIOEuroc stereoVIOEurocDenseTsdf PROPERTIES
   INSTALL_RPATH "${_kimera_vio_install_rpath}")
+if(KIMERA_BUILD_HABITAT_VIEWER)
+  set_target_properties(stereoVIOHabitatViewer PROPERTIES
+    INSTALL_RPATH "${_kimera_vio_install_rpath};${HABITAT_SIM_LIB_DIR}")
+endif()
 
 ############################### TESTS ##########################################
 ### Add testing
@@ -410,6 +523,11 @@ else(EXPORT_KIMERA)
   install(TARGETS stereoVIOEurocDenseTsdf
       RUNTIME DESTINATION bin
   )
+  if(KIMERA_BUILD_HABITAT_VIEWER)
+    install(TARGETS stereoVIOHabitatViewer
+        RUNTIME DESTINATION bin
+    )
+  endif()
   install(EXPORT kimera_vio-export
     FILE
       kimera_vioTargets.cmake
