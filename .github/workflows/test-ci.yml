@@ -1,0 +1,125 @@
+name: Test CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  stereo-vio-habitat-viewer:
+    name: stereoVIOHabitatViewer
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    env:
+      PARALLEL_JOBS: 4
+      SCENE_REL_PATH: data/scene_datasets/habitat-test-scenes/apartment_1.glb
+      SCREENSHOT_FRAMES: 240
+      CI_ARTIFACT_DIR: ${{ github.workspace }}/ci-artifacts
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config git git-lfs python3 \
+            libboost-all-dev libeigen3-dev libtbb-dev \
+            libopencv-dev libgflags-dev libgoogle-glog-dev \
+            libprotobuf-dev protobuf-compiler \
+            libogre-1.12-dev \
+            libegl-dev libgl1-mesa-dev libglfw3-dev \
+            libopenexr-dev \
+            libx11-dev libxi-dev libxrandr-dev libxinerama-dev libxcursor-dev libxxf86vm-dev \
+            xauth xvfb imagemagick
+
+      - name: Fetch Habitat test scenes
+        run: |
+          mkdir -p "${CI_ARTIFACT_DIR}"
+          git lfs install
+          bash assets/habitat-sim/tools/download_habitat_test_scenes.sh
+          test -f "assets/habitat-sim/${SCENE_REL_PATH}"
+
+      - name: Configure top-level stack
+        run: |
+          cmake -S . -B build
+
+      - name: Build top-level stack
+        run: |
+          cmake --build build --parallel ${PARALLEL_JOBS}
+
+      - name: Verify installed runtime tree
+        run: |
+          test -x install/bin/stereoVIOHabitatViewer
+          test -f install/params/habitat-sim/SharedParams.yaml
+          test -f install/habitat-sim/tools/download_habitat_test_scenes.sh
+          test -f "install/habitat-sim/${SCENE_REL_PATH}"
+
+      - name: Capture viewer screenshot
+        run: |
+          set -euo pipefail
+
+          export CI_ARTIFACT_DIR
+          export SCENE_REL_PATH
+          export SCREENSHOT_FRAMES
+
+          timeout 240s xvfb-run -a -s "-screen 0 1280x1024x24" bash -lc '
+            set -euo pipefail
+
+            ./install/bin/stereoVIOHabitatViewer \
+              --logtostderr=1 --log_prefix=0 \
+              --habitat_scene "$SCENE_REL_PATH" \
+              --habitat_max_frames="$SCREENSHOT_FRAMES" \
+              > "$CI_ARTIFACT_DIR/install-viewer.log" 2>&1 &
+            pid=$!
+
+            capture_ok=0
+            for _ in 1 2 3 4 5 6; do
+              sleep 3
+              import -window root "$CI_ARTIFACT_DIR/install-viewer.png" || true
+              if [ -s "$CI_ARTIFACT_DIR/install-viewer.png" ]; then
+                colors="$(identify -format "%k" "$CI_ARTIFACT_DIR/install-viewer.png" 2>/dev/null || echo 0)"
+                bytes="$(wc -c < "$CI_ARTIFACT_DIR/install-viewer.png" | tr -d " ")"
+                if [ "${colors}" -gt 16 ] && [ "${bytes}" -gt 4096 ]; then
+                  capture_ok=1
+                  break
+                fi
+              fi
+              if ! kill -0 "$pid" 2>/dev/null; then
+                break
+              fi
+            done
+
+            wait "$pid"
+
+            if [ "$capture_ok" -ne 1 ]; then
+              echo "Viewer never produced a nonblank screenshot." >&2
+              if [ -f "$CI_ARTIFACT_DIR/install-viewer.png" ]; then
+                identify "$CI_ARTIFACT_DIR/install-viewer.png" || true
+              fi
+              tail -n 200 "$CI_ARTIFACT_DIR/install-viewer.log" || true
+              exit 1
+            fi
+          '
+
+          test -s "$CI_ARTIFACT_DIR/install-viewer.png"
+          identify "$CI_ARTIFACT_DIR/install-viewer.png"
+
+      - name: Upload viewer artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stereo-vio-habitat-viewer-ubuntu-26.04
+          path: ci-artifacts
+          if-no-files-found: warn
+          retention-days: 14
