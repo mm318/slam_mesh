@@ -278,6 +278,7 @@ if(KIMERA_BUILD_HABITAT_VIEWER)
   find_library(HABITAT_EGL_LIBRARY EGL REQUIRED)
   find_library(HABITAT_OPENGL_LIBRARY OpenGL REQUIRED)
   find_library(HABITAT_RT_LIBRARY rt REQUIRED)
+  set(HABITAT_ZSTD_LIBRARY "${HABITAT_SIM_LIB_DIR}/libzstd.a")
 
   set(HABITAT_SIM_INCLUDE_DIRS
     "${HABITAT_SIM_ROOT}"
@@ -333,7 +334,7 @@ if(KIMERA_BUILD_HABITAT_VIEWER)
     "${HABITAT_RT_LIBRARY}"
     m
     "${HABITAT_EGL_LIBRARY}"
-    "${HABITAT_SIM_LIB_DIR}/libzstd.a"
+    "${HABITAT_ZSTD_LIBRARY}"
     "${HABITAT_SIM_LIB_DIR}/libMagnumText.a"
     "${HABITAT_SIM_LIB_DIR}/libMagnumTextureTools.a"
     "${HABITAT_SIM_LIB_DIR}/magnum/importers/libAnyImageImporter.a"

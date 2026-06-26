@@ -33,7 +33,9 @@ endif()
 
 add_library(libzstd_static STATIC ${ZSTD_SOURCES})
 target_include_directories(libzstd_static PUBLIC "${LIBRARY_DIR}")
-set_target_properties(libzstd_static PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(libzstd_static PROPERTIES
+  POSITION_INDEPENDENT_CODE ON
+  OUTPUT_NAME zstd)
 
 if(ZSTD_MULTITHREAD_SUPPORT AND UNIX)
   target_compile_definitions(libzstd_static PRIVATE ZSTD_MULTITHREAD)
