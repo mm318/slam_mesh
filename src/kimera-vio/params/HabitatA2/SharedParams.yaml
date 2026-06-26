@@ -1,5 +1,5 @@
 %YAML:1.0
-habitat_root: /home/gpu_work/habitat-sim
+habitat_root: ../../../habitat-sim
 scene_relative_path: data/scene_datasets/habitat-test-scenes/apartment_1.glb
 
 action_rate_hz: 60.0

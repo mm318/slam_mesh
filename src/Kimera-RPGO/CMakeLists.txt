@@ -19,6 +19,9 @@ ENDIF()
 
 find_package(GTSAM REQUIRED)
 
+option(KIMERA_RPGO_BUILD_EXAMPLES "Build Kimera-RPGO example executables" OFF)
+option(KIMERA_RPGO_BUILD_TESTS "Build Kimera-RPGO tests" OFF)
+
 ###########################################################################
 # Compile
 add_library(KimeraRPGO SHARED
@@ -55,19 +58,23 @@ target_compile_options(KimeraRPGO
 
 ###########################################################################
 # Define executables
-add_executable(RpgoReadG2o examples/RpgoReadG2o.cpp)
-target_link_libraries(RpgoReadG2o KimeraRPGO)
-add_executable(RpgoReadG2oIncremental examples/RpgoReadG2oIncremental.cpp)
-target_link_libraries(RpgoReadG2oIncremental KimeraRPGO)
-add_executable(GenerateTrajectories examples/GenerateTrajectories.cpp)
-target_link_libraries(GenerateTrajectories gtsam)
+if(KIMERA_RPGO_BUILD_EXAMPLES)
+  add_executable(RpgoReadG2o examples/RpgoReadG2o.cpp)
+  target_link_libraries(RpgoReadG2o KimeraRPGO)
+  add_executable(RpgoReadG2oIncremental examples/RpgoReadG2oIncremental.cpp)
+  target_link_libraries(RpgoReadG2oIncremental KimeraRPGO)
+  add_executable(GenerateTrajectories examples/GenerateTrajectories.cpp)
+  target_link_libraries(GenerateTrajectories gtsam)
+endif()
 
 ###########################################################################
 # Tests
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/UnitTesting.cmake)
-add_subdirectory(tests)
-set(TEST_DATA_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
-configure_file(tests/test_config.h.in tests/test_config.h)
+if(KIMERA_RPGO_BUILD_TESTS)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/UnitTesting.cmake)
+  add_subdirectory(tests)
+  set(TEST_DATA_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+  configure_file(tests/test_config.h.in tests/test_config.h)
+endif()
 
 ###########################################################################
 # Installation

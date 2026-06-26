@@ -18,6 +18,7 @@ endif()
 set(_stack_install_prefix "${CMAKE_SOURCE_DIR}/install")
 set(CMAKE_INSTALL_PREFIX "${_stack_install_prefix}" CACHE PATH
   "Local install prefix for the Kimera-VIO stack" FORCE)
+set(_habitat_source_dir "${CMAKE_SOURCE_DIR}/src/habitat-sim")
 
 set(_stack_rpath "$ORIGIN|$ORIGIN/../lib")
 set(_stack_common_cmake_args
@@ -33,7 +34,7 @@ add_custom_target(kimera_runtime_assets
     ${CMAKE_COMMAND}
       "-DINSTALL_PREFIX=${_stack_install_prefix}"
       "-DKIMERA_VIO_SOURCE_DIR=${CMAKE_SOURCE_DIR}/src/kimera-vio"
-      "-DDOWNLOAD_DIR=${CMAKE_BINARY_DIR}/downloads"
+      "-DHABITAT_SIM_SOURCE_DIR=${_habitat_source_dir}"
       -P "${CMAKE_SOURCE_DIR}/cmake/InstallKimeraRuntimeAssets.cmake"
   DEPENDS
     "${CMAKE_SOURCE_DIR}/cmake/InstallKimeraRuntimeAssets.cmake"
@@ -111,14 +112,31 @@ add_stack_project(kimera_rpgo_ep
     "-DGTSAM_BUILD_TESTS=OFF"
 )
 
+add_stack_project(habitat_sim_ep
+  "${_habitat_source_dir}"
+  "${CMAKE_BINARY_DIR}/habitat-sim"
+  CMAKE_ARGS
+    "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
+    "-DBUILD_ASSIMP_SUPPORT=OFF"
+    "-DBUILD_PYTHON_BINDINGS=OFF"
+    "-DBUILD_GUI_VIEWERS=OFF"
+    "-DBUILD_KIMERA_VIEWER_SUPPORT=ON"
+    "-DUSE_SYSTEM_OPENEXR=ON"
+)
+
 add_stack_project(kimera_vio_ep
   "${CMAKE_SOURCE_DIR}/src/kimera-vio"
   "${CMAKE_BINARY_DIR}/kimera-vio"
   DEPENDS
     kimera_rpgo_ep
+    habitat_sim_ep
   CMAKE_ARGS
     "-DKIMERA_BUILD_TESTS=OFF"
     "-DKIMERA_DOWNLOAD_VOCABULARY=OFF"
+    "-DKIMERA_BUILD_LEGACY_EXAMPLES=OFF"
+    "-DHABITAT_SIM_ROOT=${_habitat_source_dir}"
+    "-DHABITAT_SIM_BUILD_DIR=${CMAKE_BINARY_DIR}/habitat-sim"
+    "-DHABITAT_SIM_LIB_DIR=${CMAKE_BINARY_DIR}/habitat-sim/RelWithDebInfo/lib"
 )
 
 add_custom_target(kimera-vio-stack ALL

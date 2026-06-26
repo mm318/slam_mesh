@@ -187,7 +187,14 @@ struct SharedParams {
     params.filepath_ = filepath;
     VIO::YamlParser yaml(filepath);
 
-    yaml.getYamlParam("habitat_root", &params.habitat_root_);
+    if (yaml.hasParam("habitat_root")) {
+      yaml.getYamlParam("habitat_root", &params.habitat_root_);
+    }
+    params.habitat_root_ = resolvePath(
+        std::filesystem::absolute(std::filesystem::path(filepath))
+            .parent_path()
+            .string(),
+        params.habitat_root_);
     yaml.getYamlParam("scene_relative_path", &params.scene_relative_path_);
     yaml.getYamlParam("action_rate_hz", &params.action_rate_hz_);
     yaml.getYamlParam("move_speed_mps", &params.move_speed_mps_);
@@ -289,6 +296,9 @@ struct SharedParams {
 
   static std::string resolvePath(const std::string& root,
                                  const std::string& path_value) {
+    if (path_value.empty()) {
+      return std::filesystem::path(root).lexically_normal().string();
+    }
     const std::filesystem::path path(path_value);
     if (path.is_absolute()) {
       return path.string();
@@ -346,12 +356,35 @@ std::string getPathRelativeToExecutable(const std::string& relative_path) {
   return getExecutableDirectory() + "/" + relative_path;
 }
 
-void setInstalledAssetDefaults() {
-  FLAGS_params_folder_path = getPathRelativeToExecutable("../params/HabitatA2");
+std::string findExistingPathRelativeToExecutable(
+    const std::vector<std::string>& relative_paths) {
+  for (const auto& relative_path : relative_paths) {
+    const std::filesystem::path candidate =
+        std::filesystem::path(getPathRelativeToExecutable(relative_path))
+            .lexically_normal();
+    if (std::filesystem::exists(candidate)) {
+      return candidate.string();
+    }
+  }
+  return std::filesystem::path(
+             getPathRelativeToExecutable(relative_paths.front()))
+      .lexically_normal()
+      .string();
+}
+
+void setDefaultAssetPaths() {
+  FLAGS_params_folder_path = findExistingPathRelativeToExecutable({
+      "../params/HabitatA2",
+      "../../src/kimera-vio/params/HabitatA2",
+      "../../install/params/HabitatA2"});
   FLAGS_habitat_shared_params_path =
-      getPathRelativeToExecutable("../params/HabitatA2/SharedParams.yaml");
-  FLAGS_vocabulary_path =
-      getPathRelativeToExecutable("../vocabulary/ORBvoc.yml");
+      std::filesystem::path(FLAGS_params_folder_path)
+          .append("SharedParams.yaml")
+          .string();
+  FLAGS_vocabulary_path = findExistingPathRelativeToExecutable({
+      "../vocabulary/ORBvoc.yml",
+      "../../src/kimera-vio/vocabulary/ORBvoc.yml",
+      "../../install/vocabulary/ORBvoc.yml"});
 }
 
 bool hasCommandLineFlag(const int argc,
@@ -1435,7 +1468,7 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
         next_frame_id_(0u),
         exit_requested_(false),
         motion_publisher_(1.0, gtsam::Vector3::Zero()) {
-    setInstalledAssetDefaults();
+    setDefaultAssetPaths();
     readDefaultKimeraFlagfilesIfNeeded(arguments.argc, arguments.argv);
 
     int argc = arguments.argc;

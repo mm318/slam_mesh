@@ -92,9 +92,6 @@ add_library(${PROJECT_NAME} SHARED "")
 ### Add source code for data provider.
 add_subdirectory(include/kimera-vio/dataprovider)
 add_subdirectory(src/dataprovider)
-### Add source code for data provider.
-add_subdirectory(include/kimera-vio/playground)
-add_subdirectory(src/playground)
 ### Add source code for Frontend.
 add_subdirectory(include/kimera-vio/frontend)
 add_subdirectory(src/frontend)
@@ -193,8 +190,13 @@ target_compile_features(${PROJECT_NAME} PUBLIC
 # e.g. when testing
 add_library(kimera_vio::kimera_vio ALIAS kimera_vio)
 
-add_executable(stereoVIOEuroc ./examples/KimeraVIO.cpp)
-target_link_libraries(stereoVIOEuroc PUBLIC kimera_vio::kimera_vio)
+option(KIMERA_BUILD_LEGACY_EXAMPLES
+       "Build non-Habitat Kimera example executables." OFF)
+
+if(KIMERA_BUILD_LEGACY_EXAMPLES)
+  add_executable(stereoVIOEuroc ./examples/KimeraVIO.cpp)
+  target_link_libraries(stereoVIOEuroc PUBLIC kimera_vio::kimera_vio)
+endif()
 
 set(VOXBLOX_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../voxblox/voxblox")
 set(MINKINDR_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../minkindr/minkindr/include")
@@ -250,19 +252,24 @@ target_compile_options(kimera_voxblox_core
     -Wno-unused-parameter
     -pipe)
 
-add_executable(stereoVIOEurocDenseTsdf ./examples/KimeraVIODenseTsdf.cpp)
-target_link_libraries(stereoVIOEurocDenseTsdf
-  PUBLIC
-    kimera_vio::kimera_vio
-    kimera_voxblox_core)
+if(KIMERA_BUILD_LEGACY_EXAMPLES)
+  add_executable(stereoVIOEurocDenseTsdf ./examples/KimeraVIODenseTsdf.cpp)
+  target_link_libraries(stereoVIOEurocDenseTsdf
+    PUBLIC
+      kimera_vio::kimera_vio
+      kimera_voxblox_core)
+endif()
 
-set(HABITAT_SIM_ROOT "/home/gpu_work/habitat-sim" CACHE PATH
+set(_default_habitat_sim_root "${CMAKE_CURRENT_SOURCE_DIR}/../habitat-sim")
+set(HABITAT_SIM_ROOT "${_default_habitat_sim_root}" CACHE PATH
     "Path to the Habitat-Sim checkout used for the interactive viewer bridge.")
-set(HABITAT_SIM_BUILD_DIR
-    "${HABITAT_SIM_ROOT}/build/cp312-cp312-linux_x86_64" CACHE PATH
+
+set(_default_habitat_sim_build_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../build/habitat-sim")
+set(HABITAT_SIM_BUILD_DIR "${_default_habitat_sim_build_dir}" CACHE PATH
     "Path to the Habitat-Sim editable build tree.")
-set(HABITAT_SIM_LIB_DIR
-    "${HABITAT_SIM_BUILD_DIR}/RelWithDebInfo/lib" CACHE PATH
+
+set(_default_habitat_sim_lib_dir "${HABITAT_SIM_BUILD_DIR}/RelWithDebInfo/lib")
+set(HABITAT_SIM_LIB_DIR "${_default_habitat_sim_lib_dir}" CACHE PATH
     "Path to the Habitat-Sim built static libraries.")
 option(KIMERA_BUILD_HABITAT_VIEWER
        "Build the Habitat-Sim driven Kimera viewer bridge." ON)
@@ -273,23 +280,21 @@ if(KIMERA_BUILD_HABITAT_VIEWER)
   find_library(HABITAT_RT_LIBRARY rt REQUIRED)
 
   set(HABITAT_SIM_INCLUDE_DIRS
-    "${HABITAT_SIM_ROOT}/src"
+    "${HABITAT_SIM_ROOT}"
     "${HABITAT_SIM_BUILD_DIR}"
-    "${HABITAT_SIM_ROOT}/src/deps/magnum/src"
+    "${HABITAT_SIM_ROOT}/deps/magnum/src"
     "${HABITAT_SIM_BUILD_DIR}/deps/magnum/src"
-    "${HABITAT_SIM_ROOT}/src/deps/corrade/src"
+    "${HABITAT_SIM_ROOT}/deps/corrade/src"
     "${HABITAT_SIM_BUILD_DIR}/deps/corrade/src"
-    "${HABITAT_SIM_ROOT}/src/deps/magnum-plugins/src"
+    "${HABITAT_SIM_ROOT}/deps/magnum-plugins/src"
     "${HABITAT_SIM_BUILD_DIR}/deps/magnum-plugins/src"
-    "${HABITAT_SIM_ROOT}/src/deps/magnum-integration/src"
+    "${HABITAT_SIM_ROOT}/deps/magnum-integration/src"
     "${HABITAT_SIM_BUILD_DIR}/deps/magnum-integration/src"
-    "${HABITAT_SIM_ROOT}/src/deps/glfw/include"
-    "${HABITAT_SIM_ROOT}/src/deps/atomic_wait"
-    "${HABITAT_SIM_ROOT}/src/deps/magnum-plugins/src/external/basis-uncrapifier/put-this-on-include-path"
-    "${HABITAT_SIM_ROOT}/src/deps"
-    "${HABITAT_SIM_ROOT}/src/deps/tinyxml2"
-    "${HABITAT_SIM_ROOT}/src/deps/rapidjson/include"
-    "${HABITAT_SIM_ROOT}/src/deps/bullet3/src")
+    "${HABITAT_SIM_ROOT}/deps/glfw/include"
+    "${HABITAT_SIM_ROOT}/deps/atomic_wait"
+    "${HABITAT_SIM_ROOT}/deps/tinyxml2"
+    "${HABITAT_SIM_ROOT}/deps/rapidjson/include"
+    "${HABITAT_SIM_ROOT}/deps/bullet3/src")
 
   set(HABITAT_SIM_LINK_LIBS
     "${HABITAT_SIM_LIB_DIR}/libhabitat_sim.a"
@@ -364,10 +369,15 @@ if(KIMERA_BUILD_HABITAT_VIEWER)
 endif()
 
 set(_kimera_vio_install_rpath "$ORIGIN;$ORIGIN/../lib")
-set_target_properties(${PROJECT_NAME} stereoVIOEuroc stereoVIOEurocDenseTsdf PROPERTIES
+set_target_properties(${PROJECT_NAME} PROPERTIES
   INSTALL_RPATH "${_kimera_vio_install_rpath}")
+if(KIMERA_BUILD_LEGACY_EXAMPLES)
+  set_target_properties(stereoVIOEuroc stereoVIOEurocDenseTsdf PROPERTIES
+    INSTALL_RPATH "${_kimera_vio_install_rpath}")
+endif()
 if(KIMERA_BUILD_HABITAT_VIEWER)
   set_target_properties(stereoVIOHabitatViewer PROPERTIES
+    BUILD_RPATH "${CMAKE_BINARY_DIR};${CMAKE_INSTALL_PREFIX}/lib"
     INSTALL_RPATH "${_kimera_vio_install_rpath};${HABITAT_SIM_LIB_DIR}")
 endif()
 
@@ -517,12 +527,14 @@ else(EXPORT_KIMERA)
       INCLUDES DESTINATION include # We need this right?
       RUNTIME DESTINATION bin
   )
-  install(TARGETS stereoVIOEuroc
-      RUNTIME DESTINATION bin
-  )
-  install(TARGETS stereoVIOEurocDenseTsdf
-      RUNTIME DESTINATION bin
-  )
+  if(KIMERA_BUILD_LEGACY_EXAMPLES)
+    install(TARGETS stereoVIOEuroc
+        RUNTIME DESTINATION bin
+    )
+    install(TARGETS stereoVIOEurocDenseTsdf
+        RUNTIME DESTINATION bin
+    )
+  endif()
   if(KIMERA_BUILD_HABITAT_VIEWER)
     install(TARGETS stereoVIOHabitatViewer
         RUNTIME DESTINATION bin

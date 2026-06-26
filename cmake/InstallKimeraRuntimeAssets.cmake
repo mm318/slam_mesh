@@ -1,19 +1,18 @@
-foreach(required_var INSTALL_PREFIX KIMERA_VIO_SOURCE_DIR DOWNLOAD_DIR)
+foreach(required_var INSTALL_PREFIX KIMERA_VIO_SOURCE_DIR HABITAT_SIM_SOURCE_DIR)
   if(NOT DEFINED ${required_var} OR "${${required_var}}" STREQUAL "")
     message(FATAL_ERROR "${required_var} is required")
   endif()
 endforeach()
 
-set(euroc_dataset_name "V1_01_easy")
-set(euroc_bundle_name "vicon_room1.zip")
-set(euroc_bundle_url
-  "https://www.research-collection.ethz.ch/server/api/core/bitstreams/02ecda9a-298f-498b-970c-b7c44334d880/content")
-set(euroc_bundle_md5 "5ce06b405827e453a82523d3ca9c2fd0")
-set(euroc_root "${INSTALL_PREFIX}/datasets/Euroc")
-set(euroc_dataset_dir "${euroc_root}/${euroc_dataset_name}")
-set(euroc_bundle_zip "${DOWNLOAD_DIR}/${euroc_bundle_name}")
-set(euroc_dataset_zip "${DOWNLOAD_DIR}/${euroc_dataset_name}.zip")
-set(euroc_extract_dir "${DOWNLOAD_DIR}/vicon_room1_extract")
+set(habitat_install_root "${INSTALL_PREFIX}/habitat-sim")
+set(habitat_scene_source_dir
+  "${HABITAT_SIM_SOURCE_DIR}/data/scene_datasets/habitat-test-scenes")
+set(habitat_scene_install_dir
+  "${habitat_install_root}/data/scene_datasets/habitat-test-scenes")
+set(habitat_tools_source_dir "${HABITAT_SIM_SOURCE_DIR}/tools")
+set(habitat_tools_install_dir "${habitat_install_root}/tools")
+set(installed_shared_params
+  "${INSTALL_PREFIX}/params/HabitatA2/SharedParams.yaml")
 
 function(run_checked)
   execute_process(COMMAND ${ARGV} RESULT_VARIABLE command_result)
@@ -22,11 +21,13 @@ function(run_checked)
   endif()
 endfunction()
 
-message(STATUS "Installing Kimera-VIO params to ${INSTALL_PREFIX}/params")
+message(STATUS "Installing Habitat viewer params to ${INSTALL_PREFIX}/params/HabitatA2")
+run_checked("${CMAKE_COMMAND}" -E make_directory "${INSTALL_PREFIX}/params")
+file(REMOVE_RECURSE "${INSTALL_PREFIX}/params/HabitatA2")
 run_checked(
   "${CMAKE_COMMAND}" -E copy_directory
-  "${KIMERA_VIO_SOURCE_DIR}/params"
-  "${INSTALL_PREFIX}/params")
+  "${KIMERA_VIO_SOURCE_DIR}/params/HabitatA2"
+  "${INSTALL_PREFIX}/params/HabitatA2")
 
 if(EXISTS "${KIMERA_VIO_SOURCE_DIR}/vocabulary/ORBvoc.yml")
   message(STATUS "Installing Kimera-VIO ORB vocabulary to ${INSTALL_PREFIX}/vocabulary")
@@ -37,108 +38,59 @@ if(EXISTS "${KIMERA_VIO_SOURCE_DIR}/vocabulary/ORBvoc.yml")
     "${INSTALL_PREFIX}/vocabulary/ORBvoc.yml")
 endif()
 
-if(NOT EXISTS "${euroc_dataset_dir}/mav0/imu0/data.csv")
-  run_checked("${CMAKE_COMMAND}" -E make_directory "${DOWNLOAD_DIR}")
-  run_checked("${CMAKE_COMMAND}" -E make_directory "${euroc_root}")
-
-  if(NOT EXISTS "${euroc_bundle_zip}")
-    set(euroc_zip_tmp "${euroc_bundle_zip}.tmp")
-    file(REMOVE "${euroc_zip_tmp}")
-    message(STATUS "Downloading ${euroc_bundle_name} to ${euroc_bundle_zip}")
-    file(DOWNLOAD
-      "${euroc_bundle_url}"
-      "${euroc_zip_tmp}"
-      STATUS download_status
-      INACTIVITY_TIMEOUT 300)
-    list(GET download_status 0 download_code)
-    list(GET download_status 1 download_message)
-    if(NOT download_code EQUAL 0)
-      file(REMOVE "${euroc_zip_tmp}")
-      message(FATAL_ERROR
-        "Failed to download ${euroc_bundle_url}: ${download_message}")
-    endif()
-    file(MD5 "${euroc_zip_tmp}" euroc_download_md5)
-    if(NOT euroc_download_md5 STREQUAL euroc_bundle_md5)
-      file(REMOVE "${euroc_zip_tmp}")
-      message(FATAL_ERROR
-        "Downloaded ${euroc_bundle_name} has MD5 ${euroc_download_md5}; "
-        "expected ${euroc_bundle_md5}")
-    endif()
-    file(RENAME "${euroc_zip_tmp}" "${euroc_bundle_zip}")
-  endif()
-
-  find_program(UNZIP_EXECUTABLE unzip REQUIRED)
-  file(REMOVE "${euroc_dataset_zip}")
-
-  execute_process(
-    COMMAND
-      "${UNZIP_EXECUTABLE}" -q -o -j
-      "${euroc_bundle_zip}"
-      "${euroc_dataset_name}.zip"
-      "*/${euroc_dataset_name}.zip"
-      -d "${DOWNLOAD_DIR}"
-    RESULT_VARIABLE extract_dataset_zip_result)
-
-  if(EXISTS "${euroc_dataset_zip}")
-    message(STATUS "Extracting ${euroc_dataset_zip} to ${euroc_dataset_dir}")
-    run_checked("${CMAKE_COMMAND}" -E make_directory "${euroc_dataset_dir}")
-    run_checked(
-      "${UNZIP_EXECUTABLE}" -q -o
-      "${euroc_dataset_zip}"
-      -d "${euroc_dataset_dir}")
-  else()
-    message(STATUS "Extracting ${euroc_dataset_name} from ${euroc_bundle_zip}")
-    execute_process(
-      COMMAND
-        "${UNZIP_EXECUTABLE}" -q -o
-        "${euroc_bundle_zip}"
-        "${euroc_dataset_name}/*"
-        -d "${euroc_root}"
-      RESULT_VARIABLE extract_top_level_dataset_result)
-
-    if(NOT EXISTS "${euroc_dataset_dir}/mav0/imu0/data.csv")
-      file(REMOVE_RECURSE "${euroc_extract_dir}")
-      run_checked("${CMAKE_COMMAND}" -E make_directory "${euroc_extract_dir}")
-      execute_process(
-        COMMAND
-          "${UNZIP_EXECUTABLE}" -q -o
-          "${euroc_bundle_zip}"
-          "*/${euroc_dataset_name}/*"
-          -d "${euroc_extract_dir}"
-        RESULT_VARIABLE extract_nested_dataset_result)
-
-      file(GLOB_RECURSE dataset_markers
-        "${euroc_extract_dir}/*/${euroc_dataset_name}/mav0/imu0/data.csv")
-      if(dataset_markers)
-        list(GET dataset_markers 0 dataset_marker)
-        get_filename_component(dataset_imu0_dir "${dataset_marker}" DIRECTORY)
-        get_filename_component(dataset_mav0_dir "${dataset_imu0_dir}" DIRECTORY)
-        get_filename_component(dataset_candidate "${dataset_mav0_dir}" DIRECTORY)
-        run_checked(
-          "${CMAKE_COMMAND}" -E copy_directory
-          "${dataset_candidate}"
-          "${euroc_dataset_dir}")
-      endif()
-    endif()
-  endif()
+message(STATUS "Installing Habitat runtime assets to ${habitat_install_root}")
+run_checked("${CMAKE_COMMAND}" -E make_directory "${habitat_install_root}")
+run_checked("${CMAKE_COMMAND}" -E make_directory "${habitat_install_root}/data")
+file(REMOVE_RECURSE "${habitat_install_root}/data/pbr")
+file(REMOVE "${habitat_install_root}/data/default.pbr_config.json")
+file(REMOVE "${habitat_install_root}/data/default.physics_config.json")
+run_checked(
+  "${CMAKE_COMMAND}" -E copy
+  "${HABITAT_SIM_SOURCE_DIR}/data/default.pbr_config.json"
+  "${habitat_install_root}/data/default.pbr_config.json")
+run_checked(
+  "${CMAKE_COMMAND}" -E copy
+  "${HABITAT_SIM_SOURCE_DIR}/data/default.physics_config.json"
+  "${habitat_install_root}/data/default.physics_config.json")
+run_checked(
+  "${CMAKE_COMMAND}" -E copy_directory
+  "${HABITAT_SIM_SOURCE_DIR}/data/pbr"
+  "${habitat_install_root}/data/pbr")
+if(EXISTS "${habitat_scene_source_dir}")
+  file(REMOVE_RECURSE "${habitat_scene_install_dir}")
+  run_checked(
+    "${CMAKE_COMMAND}" -E make_directory
+    "${habitat_install_root}/data/scene_datasets")
+  run_checked(
+    "${CMAKE_COMMAND}" -E copy_directory
+    "${habitat_scene_source_dir}"
+    "${habitat_scene_install_dir}")
+elseif(EXISTS "${habitat_scene_install_dir}")
+  message(WARNING
+    "Habitat test scenes are not present under ${habitat_scene_source_dir}; "
+    "keeping the existing installed copy at ${habitat_scene_install_dir}.")
+else()
+  message(WARNING
+    "Habitat test scenes are not present under ${habitat_scene_source_dir}. "
+    "Run src/habitat-sim/tools/download_habitat_test_scenes.sh or "
+    "python src/habitat-sim/tools/datasets_download.py --uids habitat_test_scenes "
+    "--data-path src/habitat-sim/data before trying to run the viewer.")
 endif()
 
-if(NOT EXISTS "${euroc_dataset_dir}/mav0/imu0/data.csv")
-  message(FATAL_ERROR
-    "Expected EuRoC dataset file is missing: "
-    "${euroc_dataset_dir}/mav0/imu0/data.csv")
+if(EXISTS "${habitat_tools_source_dir}")
+  file(REMOVE_RECURSE "${habitat_tools_install_dir}")
+  run_checked(
+    "${CMAKE_COMMAND}" -E copy_directory
+    "${habitat_tools_source_dir}"
+    "${habitat_tools_install_dir}")
 endif()
 
-file(REMOVE_RECURSE
-  "${euroc_dataset_dir}/__MACOSX"
-  "${euroc_root}/__MACOSX"
-  "${euroc_extract_dir}")
-
-file(GLOB_RECURSE euroc_yaml_files "${euroc_dataset_dir}/*.yaml")
-foreach(yaml_file IN LISTS euroc_yaml_files)
-  file(READ "${yaml_file}" yaml_contents)
-  if(NOT yaml_contents MATCHES "^%YAML:1\\.0")
-    message(STATUS "Yamelizing ${yaml_file}")
-    file(WRITE "${yaml_file}" "%YAML:1.0\n${yaml_contents}")
-  endif()
-endforeach()
+if(EXISTS "${installed_shared_params}")
+  file(READ "${installed_shared_params}" shared_params_contents)
+  string(REPLACE
+    "habitat_root: ../../../habitat-sim"
+    "habitat_root: ../../habitat-sim"
+    shared_params_contents
+    "${shared_params_contents}")
+  file(WRITE "${installed_shared_params}" "${shared_params_contents}")
+endif()

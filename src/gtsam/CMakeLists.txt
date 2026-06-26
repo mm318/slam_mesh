@@ -80,7 +80,9 @@ add_subdirectory(CppUnitLite)
 add_subdirectory(gtsam)
 
 # Build Tests
-add_subdirectory(tests)
+if(GTSAM_BUILD_TESTS)
+  add_subdirectory(tests)
+endif()
 
 # Build examples
 add_subdirectory(examples)

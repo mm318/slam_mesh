@@ -181,8 +181,7 @@ set( OPENGV_HEADER_FILES
   include/opengv/point_cloud/MAPointCloud.hpp )
 
 add_library( opengv ${OPENGV_SOURCE_FILES} ${OPENGV_HEADER_FILES} )
-add_library( random_generators test/random_generators.cpp test/random_generators.hpp test/experiment_helpers.cpp test/experiment_helpers.hpp test/time_measurement.cpp test/time_measurement.hpp )
-set_target_properties( opengv random_generators PROPERTIES
+set_target_properties( opengv PROPERTIES
                     SOVERSION ${PROJECT_VERSION}
                     VERSION ${PROJECT_VERSION}
                     CXX_STANDARD 11
@@ -196,11 +195,16 @@ target_include_directories( opengv PUBLIC
                 $<INSTALL_INTERFACE:include>
                 ${ADDITIONAL_INCLUDE_DIRS} )
 
-target_include_directories( random_generators PRIVATE ${ADDITIONAL_INCLUDE_DIRS} )
-
-target_link_libraries( random_generators opengv )
-
 IF (BUILD_TESTS)
+  add_library( random_generators test/random_generators.cpp test/random_generators.hpp test/experiment_helpers.cpp test/experiment_helpers.hpp test/time_measurement.cpp test/time_measurement.hpp )
+  set_target_properties( random_generators PROPERTIES
+                      SOVERSION ${PROJECT_VERSION}
+                      VERSION ${PROJECT_VERSION}
+                      CXX_STANDARD 11
+                      CXX_STANDARD_REQUIRED ON
+                      DEBUG_POSTFIX d )
+  target_include_directories( random_generators PRIVATE ${ADDITIONAL_INCLUDE_DIRS} )
+  target_link_libraries( random_generators opengv )
   enable_testing()
   include_directories( ${ADDITIONAL_INCLUDE_DIRS} )
 
