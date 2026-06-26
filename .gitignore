@@ -1,4 +1,3 @@
-build/
 !src/habitat-sim/deps/zstd/build/
 src/habitat-sim/deps/zstd/build/*
 !src/habitat-sim/deps/zstd/build/cmake/
@@ -7,6 +6,10 @@ src/habitat-sim/deps/zstd/build/cmake/*
 !src/habitat-sim/deps/zstd/build/cmake/lib/
 src/habitat-sim/deps/zstd/build/cmake/lib/*
 !src/habitat-sim/deps/zstd/build/cmake/lib/CMakeLists.txt
+
+assets/habitat-sim/data/versioned_data/
+
+build/
 install/
 
 *.csv

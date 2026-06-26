@@ -15,12 +15,43 @@ namespace metadata {
 using attributes::PhysicsManagerAttributes;
 namespace managers {
 
+namespace {
+
+std::string resolvePhysicsConfigSourceFilename(
+    const std::string& physicsFilename) {
+  if (physicsFilename == ESP_DEFAULT_PHYSICS_CONFIG_REL_PATH) {
+    return ESP_DEFAULT_PHYSICS_CONFIG;
+  }
+  return physicsFilename;
+}
+
+}  // namespace
+
 PhysicsManagerAttributes::ptr PhysicsAttributesManager::createObject(
     const std::string& physicsFilename,
     bool registerTemplate) {
+  const std::string sourceFilename =
+      resolvePhysicsConfigSourceFilename(physicsFilename);
   std::string msg;
   PhysicsManagerAttributes::ptr attrs = this->createFromJsonOrDefaultInternal(
-      physicsFilename, msg, registerTemplate);
+      sourceFilename, msg, false);
+
+  if (attrs != nullptr && sourceFilename != physicsFilename) {
+    attrs->setHandle(physicsFilename);
+    if (ESP_LOG_LEVEL_ENABLED(logging::LoggingLevel::Debug)) {
+      msg = "JSON Configuration File `" + sourceFilename +
+            "` based with logical handle `" + physicsFilename + "` ";
+    }
+  }
+
+  if (attrs != nullptr && registerTemplate) {
+    const int physicsConfigId =
+        this->registerObject(attrs, physicsFilename, true);
+    if (physicsConfigId == ID_UNDEFINED) {
+      return nullptr;
+    }
+    attrs = this->getObjectCopyByHandle(physicsFilename);
+  }
 
   if (nullptr != attrs) {
     ESP_DEBUG(Mn::Debug::Flag::NoSpace)

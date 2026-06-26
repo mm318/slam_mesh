@@ -1,18 +1,23 @@
-foreach(required_var INSTALL_PREFIX KIMERA_VIO_SOURCE_DIR HABITAT_SIM_SOURCE_DIR)
+foreach(required_var
+    INSTALL_PREFIX
+    KIMERA_VIO_SOURCE_DIR
+    KIMERA_RUNTIME_PARAMS_DIR
+    HABITAT_RUNTIME_ROOT)
   if(NOT DEFINED ${required_var} OR "${${required_var}}" STREQUAL "")
     message(FATAL_ERROR "${required_var} is required")
   endif()
 endforeach()
 
 set(habitat_install_root "${INSTALL_PREFIX}/habitat-sim")
+set(habitat_data_source_dir "${HABITAT_RUNTIME_ROOT}/data")
 set(habitat_scene_source_dir
-  "${HABITAT_SIM_SOURCE_DIR}/data/scene_datasets/habitat-test-scenes")
+  "${habitat_data_source_dir}/scene_datasets/habitat-test-scenes")
 set(habitat_scene_install_dir
   "${habitat_install_root}/data/scene_datasets/habitat-test-scenes")
-set(habitat_tools_source_dir "${HABITAT_SIM_SOURCE_DIR}/tools")
+set(habitat_tools_source_dir "${HABITAT_RUNTIME_ROOT}/tools")
 set(habitat_tools_install_dir "${habitat_install_root}/tools")
 set(installed_shared_params
-  "${INSTALL_PREFIX}/params/HabitatA2/SharedParams.yaml")
+  "${INSTALL_PREFIX}/params/habitat-sim/SharedParams.yaml")
 
 function(run_checked)
   execute_process(COMMAND ${ARGV} RESULT_VARIABLE command_result)
@@ -21,13 +26,13 @@ function(run_checked)
   endif()
 endfunction()
 
-message(STATUS "Installing Habitat viewer params to ${INSTALL_PREFIX}/params/HabitatA2")
+message(STATUS "Installing Habitat viewer params to ${INSTALL_PREFIX}/params/habitat-sim")
 run_checked("${CMAKE_COMMAND}" -E make_directory "${INSTALL_PREFIX}/params")
-file(REMOVE_RECURSE "${INSTALL_PREFIX}/params/HabitatA2")
+file(REMOVE_RECURSE "${INSTALL_PREFIX}/params/habitat-sim")
 run_checked(
   "${CMAKE_COMMAND}" -E copy_directory
-  "${KIMERA_VIO_SOURCE_DIR}/params/HabitatA2"
-  "${INSTALL_PREFIX}/params/HabitatA2")
+  "${KIMERA_RUNTIME_PARAMS_DIR}"
+  "${INSTALL_PREFIX}/params/habitat-sim")
 
 if(EXISTS "${KIMERA_VIO_SOURCE_DIR}/vocabulary/ORBvoc.yml")
   message(STATUS "Installing Kimera-VIO ORB vocabulary to ${INSTALL_PREFIX}/vocabulary")
@@ -46,15 +51,15 @@ file(REMOVE "${habitat_install_root}/data/default.pbr_config.json")
 file(REMOVE "${habitat_install_root}/data/default.physics_config.json")
 run_checked(
   "${CMAKE_COMMAND}" -E copy
-  "${HABITAT_SIM_SOURCE_DIR}/data/default.pbr_config.json"
+  "${habitat_data_source_dir}/default.pbr_config.json"
   "${habitat_install_root}/data/default.pbr_config.json")
 run_checked(
   "${CMAKE_COMMAND}" -E copy
-  "${HABITAT_SIM_SOURCE_DIR}/data/default.physics_config.json"
+  "${habitat_data_source_dir}/default.physics_config.json"
   "${habitat_install_root}/data/default.physics_config.json")
 run_checked(
   "${CMAKE_COMMAND}" -E copy_directory
-  "${HABITAT_SIM_SOURCE_DIR}/data/pbr"
+  "${habitat_data_source_dir}/pbr"
   "${habitat_install_root}/data/pbr")
 if(EXISTS "${habitat_scene_source_dir}")
   file(REMOVE_RECURSE "${habitat_scene_install_dir}")
@@ -72,9 +77,9 @@ elseif(EXISTS "${habitat_scene_install_dir}")
 else()
   message(WARNING
     "Habitat test scenes are not present under ${habitat_scene_source_dir}. "
-    "Run src/habitat-sim/tools/download_habitat_test_scenes.sh or "
-    "python src/habitat-sim/tools/datasets_download.py --uids habitat_test_scenes "
-    "--data-path src/habitat-sim/data before trying to run the viewer.")
+    "Run assets/habitat-sim/tools/download_habitat_test_scenes.sh or "
+    "python assets/habitat-sim/tools/datasets_download.py --uids habitat_test_scenes "
+    "--data-path assets/habitat-sim/data before trying to run the viewer.")
 endif()
 
 if(EXISTS "${habitat_tools_source_dir}")
@@ -88,7 +93,7 @@ endif()
 if(EXISTS "${installed_shared_params}")
   file(READ "${installed_shared_params}" shared_params_contents)
   string(REPLACE
-    "habitat_root: ../../../habitat-sim"
+    "habitat_root: ../../assets/habitat-sim"
     "habitat_root: ../../habitat-sim"
     shared_params_contents
     "${shared_params_contents}")

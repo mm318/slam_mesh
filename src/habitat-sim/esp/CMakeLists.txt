@@ -41,17 +41,17 @@ endif()
 ##########################
 # Set path variables
 
-# Set PBR configuration default path. Used in gfx/configure.h
-set(ESP_DEFAULT_PBRSHADER_CONFIG_REL_PATH ./data/default.pbr_config.json)
+# Keep the legacy logical handles for the built-in configs so Habitat metadata
+# continues to see the same default identities after the runtime asset tree
+# moved out of src/. The absolute *_CONFIG values still point at the relocated
+# files under assets/.
+set(ESP_DEFAULT_PBRSHADER_CONFIG_REL_PATH "./data/default.pbr_config.json")
 set(ESP_DEFAULT_PBRSHADER_CONFIG
-    ${PROJECT_SOURCE_DIR}/.${ESP_DEFAULT_PBRSHADER_CONFIG_REL_PATH}
-)
+    "${DATA_DIR}/default.pbr_config.json")
 
-# Set Physics Manager configuration default path. Used in physics/configure.h
-set(ESP_DEFAULT_PHYSICS_CONFIG_REL_PATH ./data/default.physics_config.json)
+set(ESP_DEFAULT_PHYSICS_CONFIG_REL_PATH "./data/default.physics_config.json")
 set(ESP_DEFAULT_PHYSICS_CONFIG
-    ${PROJECT_SOURCE_DIR}/.${ESP_DEFAULT_PHYSICS_CONFIG_REL_PATH}
-)
+    "${DATA_DIR}/default.physics_config.json")
 
 #################################
 # Configure.h file generation
@@ -85,7 +85,7 @@ configure_file(
 corrade_add_resource(GfxShaderResources ../shaders/gfx/Shaders.conf)
 
 # pbr IBL image resources configuration
-corrade_add_resource(PbrIBlImageResources ../data/pbr/PbrImages.conf)
+corrade_add_resource(PbrIBlImageResources "${DATA_DIR}/pbr/PbrImages.conf")
 
 ################################
 # Specify packages to find

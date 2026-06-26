@@ -85,18 +85,18 @@
 
 DEFINE_string(
     params_folder_path,
-    "../params/HabitatA2",
+    "../../params/habitat-sim",
     "Path to the Kimera parameter folder for the Habitat-driven bridge.");
 DECLARE_string(vocabulary_path);
 
 DEFINE_string(
     habitat_shared_params_path,
-    "../params/HabitatA2/SharedParams.yaml",
+    "../../params/habitat-sim/SharedParams.yaml",
     "Path to the shared Habitat/Kimera source-of-truth parameters.");
 DEFINE_string(
     habitat_scene,
     "",
-    "Optional scene path override. If relative, resolved against habitat_root.");
+    "Required scene path. If relative, resolved against habitat_root.");
 DEFINE_int32(
     habitat_max_frames,
     -1,
@@ -144,7 +144,6 @@ constexpr double kPi = 3.14159265358979323846;
 struct SharedParams {
   std::string filepath_;
   std::string habitat_root_;
-  std::string scene_relative_path_;
 
   double action_rate_hz_ = 60.0;
   double move_speed_mps_ = 4.2;
@@ -195,7 +194,6 @@ struct SharedParams {
             .parent_path()
             .string(),
         params.habitat_root_);
-    yaml.getYamlParam("scene_relative_path", &params.scene_relative_path_);
     yaml.getYamlParam("action_rate_hz", &params.action_rate_hz_);
     yaml.getYamlParam("move_speed_mps", &params.move_speed_mps_);
     yaml.getYamlParam("look_speed_deg_per_sec", &params.look_speed_deg_per_sec_);
@@ -280,10 +278,16 @@ struct SharedParams {
   cv::Size imageSize() const { return cv::Size(image_width_, image_height_); }
 
   std::string resolveHabitatScenePath() const {
-    if (!FLAGS_habitat_scene.empty()) {
-      return resolvePath(habitat_root_, FLAGS_habitat_scene);
+    if (FLAGS_habitat_scene.empty()) {
+      LOG(FATAL) << "--habitat_scene is required. Pass an absolute path or "
+                 << "a path relative to habitat_root (" << habitat_root_
+                 << ").";
     }
-    return resolvePath(habitat_root_, scene_relative_path_);
+    const std::string scene_path =
+        resolvePath(habitat_root_, FLAGS_habitat_scene);
+    CHECK(std::filesystem::exists(scene_path))
+        << "Habitat scene does not exist: " << scene_path;
+    return scene_path;
   }
 
  private:
@@ -374,9 +378,9 @@ std::string findExistingPathRelativeToExecutable(
 
 void setDefaultAssetPaths() {
   FLAGS_params_folder_path = findExistingPathRelativeToExecutable({
-      "../params/HabitatA2",
-      "../../src/kimera-vio/params/HabitatA2",
-      "../../install/params/HabitatA2"});
+      "../params/habitat-sim",
+      "../../params/habitat-sim",
+      "../../install/params/habitat-sim"});
   FLAGS_habitat_shared_params_path =
       std::filesystem::path(FLAGS_params_folder_path)
           .append("SharedParams.yaml")
@@ -1487,6 +1491,17 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
 
     pipeline_ =
         std::make_shared<StereoImuPipelineHabitat>(vio_params, frame_cache_);
+
+    Mn::GL::Renderer::enable(Mn::GL::Renderer::Feature::DepthTest);
+    Mn::GL::Renderer::enable(Mn::GL::Renderer::Feature::FaceCulling);
+
+    setupHabitatSimulator();
+    initializeStartupPose();
+    syncRigTransforms();
+
+    // Start background workers only after Habitat startup succeeds, so a
+    // failing scene/config initialization does not unwind across joinable
+    // threads.
     pipeline_->registerShutdownCallback([this]() { exit_requested_ = true; });
     pipeline_spin_thread_ = std::thread([this]() {
       CHECK(pipeline_);
@@ -1505,12 +1520,6 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
           [this]() { exit_requested_ = true; });
     }
 
-    Mn::GL::Renderer::enable(Mn::GL::Renderer::Feature::DepthTest);
-    Mn::GL::Renderer::enable(Mn::GL::Renderer::Feature::FaceCulling);
-
-    setupHabitatSimulator();
-    initializeStartupPose();
-    syncRigTransforms();
     timeline_.start();
     setWindowTitle("Habitat Kimera Viewer @ " +
                    std::filesystem::path(

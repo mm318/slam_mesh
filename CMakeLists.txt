@@ -27,6 +27,9 @@ set(_stack_install_prefix "${CMAKE_SOURCE_DIR}/install")
 set(CMAKE_INSTALL_PREFIX "${_stack_install_prefix}" CACHE PATH
   "Local install prefix for the Kimera-VIO stack" FORCE)
 set(_habitat_source_dir "${CMAKE_SOURCE_DIR}/src/habitat-sim")
+set(_habitat_runtime_root "${CMAKE_SOURCE_DIR}/assets/habitat-sim")
+set(_habitat_runtime_data_dir "${_habitat_runtime_root}/data")
+set(_kimera_runtime_params_dir "${CMAKE_SOURCE_DIR}/params/habitat-sim")
 
 set(_stack_rpath "$ORIGIN|$ORIGIN/../lib")
 set(_stack_common_cmake_args
@@ -43,7 +46,8 @@ add_custom_target(kimera_runtime_assets
     ${CMAKE_COMMAND}
       "-DINSTALL_PREFIX=${_stack_install_prefix}"
       "-DKIMERA_VIO_SOURCE_DIR=${CMAKE_SOURCE_DIR}/src/kimera-vio"
-      "-DHABITAT_SIM_SOURCE_DIR=${_habitat_source_dir}"
+      "-DKIMERA_RUNTIME_PARAMS_DIR=${_kimera_runtime_params_dir}"
+      "-DHABITAT_RUNTIME_ROOT=${_habitat_runtime_root}"
       -P "${CMAKE_SOURCE_DIR}/cmake/InstallKimeraRuntimeAssets.cmake"
   DEPENDS
     "${CMAKE_SOURCE_DIR}/cmake/InstallKimeraRuntimeAssets.cmake"
@@ -127,6 +131,7 @@ add_stack_project(habitat_sim_ep
   CMAKE_ARGS
     "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
     "-DOpenGL_GL_PREFERENCE=${OpenGL_GL_PREFERENCE}"
+    "-DHABITAT_RUNTIME_DATA_DIR=${_habitat_runtime_data_dir}"
     "-DBUILD_ASSIMP_SUPPORT=OFF"
     "-DBUILD_PYTHON_BINDINGS=OFF"
     "-DBUILD_GUI_VIEWERS=OFF"

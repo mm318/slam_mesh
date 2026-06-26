@@ -15,12 +15,42 @@ namespace metadata {
 using attributes::PbrShaderAttributes;
 namespace managers {
 
+namespace {
+
+std::string resolvePbrConfigSourceFilename(const std::string& pbrConfigFilename) {
+  if (pbrConfigFilename == ESP_DEFAULT_PBRSHADER_CONFIG_REL_PATH) {
+    return ESP_DEFAULT_PBRSHADER_CONFIG;
+  }
+  return pbrConfigFilename;
+}
+
+}  // namespace
+
 PbrShaderAttributes::ptr PbrShaderAttributesManager::createObject(
     const std::string& pbrConfigFilename,
     bool registerTemplate) {
+  const std::string sourceFilename =
+      resolvePbrConfigSourceFilename(pbrConfigFilename);
   std::string msg;
   PbrShaderAttributes::ptr attrs = this->createFromJsonOrDefaultInternal(
-      pbrConfigFilename, msg, registerTemplate);
+      sourceFilename, msg, false);
+
+  if (attrs != nullptr && sourceFilename != pbrConfigFilename) {
+    attrs->setHandle(pbrConfigFilename);
+    if (ESP_LOG_LEVEL_ENABLED(logging::LoggingLevel::Debug)) {
+      msg = "JSON Configuration File `" + sourceFilename +
+            "` based with logical handle `" + pbrConfigFilename + "` ";
+    }
+  }
+
+  if (attrs != nullptr && registerTemplate) {
+    const int pbrConfigId =
+        this->registerObject(attrs, pbrConfigFilename, true);
+    if (pbrConfigId == ID_UNDEFINED) {
+      return nullptr;
+    }
+    attrs = this->getObjectCopyByHandle(pbrConfigFilename);
+  }
 
   if (nullptr != attrs) {
     ESP_DEBUG() << msg << "PBR Shader Attributes created"

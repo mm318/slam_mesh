@@ -47,9 +47,15 @@ if(CCACHE_FOUND)
   set_property(GLOBAL PROPERTY RULE_LAUNCH_LINK ccache)
 endif()
 
-set(DATA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/data)
-set(SCENE_DATASETS ${CMAKE_CURRENT_SOURCE_DIR}/data/scene_datasets)
-set(TEST_ASSETS ${CMAKE_CURRENT_SOURCE_DIR}/data/test_assets)
+set(_default_habitat_runtime_data_dir
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../assets/habitat-sim/data")
+set(HABITAT_RUNTIME_DATA_DIR "${_default_habitat_runtime_data_dir}" CACHE PATH
+    "Path to the trimmed tree runtime assets used by Habitat-Sim.")
+get_filename_component(HABITAT_RUNTIME_DATA_DIR "${HABITAT_RUNTIME_DATA_DIR}" ABSOLUTE)
+
+set(DATA_DIR "${HABITAT_RUNTIME_DATA_DIR}")
+set(SCENE_DATASETS "${DATA_DIR}/scene_datasets")
+set(TEST_ASSETS "${DATA_DIR}/test_assets")
 # build options
 option(BUILD_ASSIMP_SUPPORT "Whether to build assimp import library support" OFF)
 option(BUILD_PYTHON_BINDINGS "Whether to build python bindings" OFF)
