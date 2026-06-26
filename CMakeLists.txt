@@ -1,5 +1,13 @@
 cmake_minimum_required(VERSION 3.10)
 
+if(POLICY CMP0072)
+  cmake_policy(SET CMP0072 NEW)
+endif()
+
+set(CMAKE_POLICY_DEFAULT_CMP0072 NEW)
+set(OpenGL_GL_PREFERENCE GLVND CACHE STRING
+  "Prefer GLVND over legacy OpenGL libraries" FORCE)
+
 project(kimera_vio_stack LANGUAGES NONE)
 
 include(ExternalProject)
@@ -27,6 +35,7 @@ set(_stack_common_cmake_args
   "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
   "-DCMAKE_INSTALL_RPATH:STRING=${_stack_rpath}"
   "-DCMAKE_SKIP_INSTALL_RPATH=OFF"
+  "-DCMAKE_POLICY_DEFAULT_CMP0072=${CMAKE_POLICY_DEFAULT_CMP0072}"
 )
 
 add_custom_target(kimera_runtime_assets
@@ -117,6 +126,7 @@ add_stack_project(habitat_sim_ep
   "${CMAKE_BINARY_DIR}/habitat-sim"
   CMAKE_ARGS
     "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
+    "-DOpenGL_GL_PREFERENCE=${OpenGL_GL_PREFERENCE}"
     "-DBUILD_ASSIMP_SUPPORT=OFF"
     "-DBUILD_PYTHON_BINDINGS=OFF"
     "-DBUILD_GUI_VIEWERS=OFF"

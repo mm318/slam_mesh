@@ -4,6 +4,14 @@
 
 cmake_minimum_required(VERSION 3.15)
 
+if(POLICY CMP0072)
+  cmake_policy(SET CMP0072 NEW)
+endif()
+
+set(CMAKE_POLICY_DEFAULT_CMP0072 NEW)
+set(OpenGL_GL_PREFERENCE GLVND CACHE STRING
+    "Prefer GLVND over legacy OpenGL libraries" FORCE)
+
 # Detect if being built via scikit-build-core
 if(DEFINED SKBUILD_PROJECT_NAME)
   message(STATUS "Building via scikit-build-core (${SKBUILD_PROJECT_NAME})")
