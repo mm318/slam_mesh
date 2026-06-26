@@ -1829,6 +1829,18 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
     }
   }
 
+  Mn::Vector3 filterBodyTranslation(const Mn::Vector3& start,
+                                    const Mn::Vector3& desired_end) const {
+    if (!simulator_) {
+      return desired_end;
+    }
+    const auto pathfinder = simulator_->getPathFinder();
+    if (!pathfinder || !pathfinder->isLoaded()) {
+      return desired_end;
+    }
+    return pathfinder->tryStep(start, desired_end);
+  }
+
   void applyInteractiveMotion(const double dt_sec) {
     const float move_step =
         static_cast<float>(shared_params_.move_speed_mps_ * dt_sec);
@@ -1840,18 +1852,27 @@ class HabitatKimeraViewer final : public Mn::Platform::Application {
         yaw_rotation.transformVector(Mn::Vector3{0.0f, 0.0f, -1.0f});
     const Mn::Vector3 right =
         yaw_rotation.transformVector(Mn::Vector3{1.0f, 0.0f, 0.0f});
+    bool moved_horizontally = false;
+    Mn::Vector3 desired_body_position = body_position_;
 
     if (isKeyPressed(Key::W)) {
-      body_position_ += forward * move_step;
+      desired_body_position += forward * move_step;
+      moved_horizontally = true;
     }
     if (isKeyPressed(Key::S)) {
-      body_position_ -= forward * move_step;
+      desired_body_position -= forward * move_step;
+      moved_horizontally = true;
     }
     if (isKeyPressed(Key::A)) {
-      body_position_ -= right * move_step;
+      desired_body_position -= right * move_step;
+      moved_horizontally = true;
     }
     if (isKeyPressed(Key::D)) {
-      body_position_ += right * move_step;
+      desired_body_position += right * move_step;
+      moved_horizontally = true;
+    }
+    if (moved_horizontally) {
+      body_position_ = filterBodyTranslation(body_position_, desired_body_position);
     }
     if (isKeyPressed(Key::X)) {
       body_position_.y() += move_step;
