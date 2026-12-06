@@ -61,8 +61,8 @@ option(BUILD_ASSIMP_SUPPORT "Whether to build assimp import library support" OFF
 option(BUILD_PYTHON_BINDINGS "Whether to build python bindings" OFF)
 option(BUILD_GUI_VIEWERS "Whether to build GUI viewer utility binary" OFF)
 option(
-  BUILD_KIMERA_VIEWER_SUPPORT
-  "Build the Magnum GLFW/Text support needed by stereoVIOHabitatViewer."
+  BUILD_STEREO_MESH_SUPPORT
+  "Build the Magnum GLFW/Text support needed by stereoMeshHabitatViewer."
   ON
 )
 option(BUILD_WITH_BULLET

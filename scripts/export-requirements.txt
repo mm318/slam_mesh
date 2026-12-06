@@ -1,0 +1,12 @@
+# Install a matching ROCm torch/torchvision build separately. No TensorRT/CUDA wheels.
+onnx
+omegaconf
+pyyaml
+timm
+einops
+scipy
+numpy
+scikit-image
+opencv-python
+imageio
+open3d

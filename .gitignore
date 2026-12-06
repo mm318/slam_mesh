@@ -1,3 +1,5 @@
+gitignored/
+
 !src/habitat-sim/deps/zstd/build/
 src/habitat-sim/deps/zstd/build/*
 !src/habitat-sim/deps/zstd/build/cmake/
@@ -13,3 +15,8 @@ build/
 install/
 
 *.csv
+
+models/*
+!models/README.md
+!models/FBoW-LICENSE
+__pycache__/

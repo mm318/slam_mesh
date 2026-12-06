@@ -1,0 +1,16 @@
+# Pinned upstream rejects static views when all local landmarks are already matched.
+# Returning to pose optimization preserves its normal inlier-count acceptance checks.
+set(path "${SOURCE_DIR}/src/stella_vslam/tracking_module.cc")
+file(READ "${path}" source)
+set(before "    if (!found_proj_candidate) {\n        spdlog::warn(\"projection candidate not found\");\n        return false;\n    }")
+set(after "    if (!found_proj_candidate) {\n        // No extra matches are needed if the current frame already observes the local map.\n        // Pose optimization below still enforces the minimum inlier count.\n        return !curr_landmark_ids.empty();\n    }")
+string(FIND "${source}" "${before}" found)
+if(found EQUAL -1)
+  string(FIND "${source}" "${after}" patched)
+  if(patched EQUAL -1)
+    message(FATAL_ERROR "Pinned Stella static-view patch no longer matches upstream")
+  endif()
+else()
+  string(REPLACE "${before}" "${after}" source "${source}")
+  file(WRITE "${path}" "${source}")
+endif()

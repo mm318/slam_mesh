@@ -15,14 +15,14 @@ defaults:
     shell: bash
 
 jobs:
-  stereo-vio-habitat-viewer:
-    name: stereoVIOHabitatViewer
+  stereo-mesh-habitat-viewer:
+    name: stereoMeshHabitatViewer
     runs-on: ubuntu-26.04
     timeout-minutes: 180
     env:
       PARALLEL_JOBS: 4
       SCENE_REL_PATH: data/scene_datasets/habitat-test-scenes/apartment_1.glb
-      SCREENSHOT_FRAMES: 240
+      SCREENSHOT_FRAMES: 30
       CI_ARTIFACT_DIR: ${{ github.workspace }}/ci-artifacts
 
     steps:
@@ -34,9 +34,10 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential cmake pkg-config git git-lfs python3 \
-            libboost-all-dev libeigen3-dev libtbb-dev \
+            libboost-iostreams-dev libeigen3-dev libtbb-dev \
             libopencv-dev libgflags-dev libgoogle-glog-dev \
-            libprotobuf-dev protobuf-compiler \
+            libyaml-cpp-dev libspdlog-dev libsqlite3-dev libsuitesparse-dev libopenvdb-dev libonnxruntime-dev \
+            python3-onnx python3-numpy python3-opencv \
             libogre-1.12-dev \
             libegl-dev libgl1-mesa-dev libglfw3-dev \
             libopenexr-dev \
@@ -50,6 +51,9 @@ jobs:
           bash assets/habitat-sim/tools/download_habitat_test_scenes.sh
           test -f "assets/habitat-sim/${SCENE_REL_PATH}"
 
+      - name: Prepare FBoW vocabulary
+        run: python3 scripts/prepare_models.py --vocabulary
+
       - name: Configure top-level stack
         run: |
           cmake -S . -B build
@@ -58,10 +62,22 @@ jobs:
         run: |
           cmake --build build --parallel ${PARALLEL_JOBS}
 
+      - name: Check geometry and ONNX contract
+        run: |
+          ctest --test-dir build --output-on-failure
+          python3 tests/onnx_compat.py
+          python3 tests/neural_contract.py build/runtime_ep/depth_probe
+
+      - name: Check Stella with simulator depth
+        run: |
+          timeout 240s xvfb-run -a ./install/bin/stereoMeshHabitatViewer \
+            --logtostderr=1 --depth_source=simulator --visualize=false \
+            --habitat_scene "$SCENE_REL_PATH" --habitat_max_frames=60 --require_mesh=true --require_tracking=true
+
       - name: Verify installed runtime tree
         run: |
-          test -x install/bin/stereoVIOHabitatViewer
-          test -f install/params/habitat-sim/SharedParams.yaml
+          test -x install/bin/stereoMeshHabitatViewer
+          test -f install/params/habitat-sim/pipeline.yaml
           test -f install/habitat-sim/tools/download_habitat_test_scenes.sh
           test -f "install/habitat-sim/${SCENE_REL_PATH}"
 
@@ -76,8 +92,9 @@ jobs:
           timeout 240s xvfb-run -a -s "-screen 0 1280x1024x24" bash -lc '
             set -euo pipefail
 
-            ./install/bin/stereoVIOHabitatViewer \
+            ./install/bin/stereoMeshHabitatViewer \
               --logtostderr=1 --log_prefix=0 \
+              --pose_source=ground_truth --depth_source=simulator --require_mesh=true \
               --habitat_scene "$SCENE_REL_PATH" \
               --habitat_max_frames="$SCREENSHOT_FRAMES" \
               > "$CI_ARTIFACT_DIR/install-viewer.log" 2>&1 &
@@ -119,7 +136,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: stereo-vio-habitat-viewer-ubuntu-26.04
+          name: stereo-mesh-habitat-viewer-ubuntu-26.04
           path: ci-artifacts
           if-no-files-found: warn
           retention-days: 14

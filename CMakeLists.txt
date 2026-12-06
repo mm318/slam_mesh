@@ -1,157 +1,143 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.18)
 
-if(POLICY CMP0072)
-  cmake_policy(SET CMP0072 NEW)
-endif()
-
-set(CMAKE_POLICY_DEFAULT_CMP0072 NEW)
-set(OpenGL_GL_PREFERENCE GLVND CACHE STRING
-  "Prefer GLVND over legacy OpenGL libraries" FORCE)
-
-project(kimera_vio_stack LANGUAGES NONE)
+project(stereo_mesh_stack LANGUAGES NONE)
 
 include(ExternalProject)
+include(CTest)
 
-if(NOT CMAKE_BUILD_TYPE)
-  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+set(CMAKE_POLICY_DEFAULT_CMP0072 NEW)
+
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT OR CMAKE_INSTALL_PREFIX STREQUAL "/usr/local")
+  set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/install" CACHE PATH "Local runtime prefix" FORCE)
 endif()
-set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
-  Release Debug RelWithDebInfo MinSizeRel)
 
-unset(KIMERA_BUILD_PARALLEL CACHE)
+set(ONNXRUNTIME_ROOT "" CACHE PATH "MIGraphX-enabled ONNX Runtime C++ distribution")
+set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")
 
-set(_stack_install_prefix "${CMAKE_SOURCE_DIR}/install")
-set(CMAKE_INSTALL_PREFIX "${_stack_install_prefix}" CACHE PATH
-  "Local install prefix for the Kimera-VIO stack" FORCE)
-set(_habitat_source_dir "${CMAKE_SOURCE_DIR}/src/habitat-sim")
-set(_habitat_runtime_root "${CMAKE_SOURCE_DIR}/assets/habitat-sim")
-set(_habitat_runtime_data_dir "${_habitat_runtime_root}/data")
-set(_kimera_runtime_params_dir "${CMAKE_SOURCE_DIR}/params/habitat-sim")
+set(_prefix "${CMAKE_INSTALL_PREFIX}")
+set(_upstream "${CMAKE_BINARY_DIR}/upstream")
 
-set(_stack_rpath "$ORIGIN|$ORIGIN/../lib")
-set(_stack_common_cmake_args
-  "-DCMAKE_INSTALL_PREFIX=${_stack_install_prefix}"
-  "-DCMAKE_PREFIX_PATH=${_stack_install_prefix}"
+set(_common
+  "-DCMAKE_INSTALL_PREFIX=${_prefix}"
+  "-DCMAKE_PREFIX_PATH=${_prefix}"
+  "-DCMAKE_INSTALL_LIBDIR=lib"
   "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
-  "-DCMAKE_INSTALL_RPATH:STRING=${_stack_rpath}"
-  "-DCMAKE_SKIP_INSTALL_RPATH=OFF"
-  "-DCMAKE_POLICY_DEFAULT_CMP0072=${CMAKE_POLICY_DEFAULT_CMP0072}"
+  "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+  "-DCMAKE_INSTALL_RPATH=${_prefix}/lib"
+  "-DCMAKE_POLICY_DEFAULT_CMP0072=NEW"
 )
 
-add_custom_target(kimera_runtime_assets
-  COMMAND
-    ${CMAKE_COMMAND}
-      "-DINSTALL_PREFIX=${_stack_install_prefix}"
-      "-DKIMERA_VIO_SOURCE_DIR=${CMAKE_SOURCE_DIR}/src/kimera-vio"
-      "-DKIMERA_RUNTIME_PARAMS_DIR=${_kimera_runtime_params_dir}"
-      "-DHABITAT_RUNTIME_ROOT=${_habitat_runtime_root}"
-      -P "${CMAKE_SOURCE_DIR}/cmake/InstallKimeraRuntimeAssets.cmake"
-  DEPENDS
-    "${CMAKE_SOURCE_DIR}/cmake/InstallKimeraRuntimeAssets.cmake"
-  COMMENT "Installing Kimera-VIO runtime assets"
-  VERBATIM
-  USES_TERMINAL
-)
+function(stack_project name)
+  cmake_parse_arguments(ARG "" "SOURCE;REPOSITORY;REVISION;PATCH" "DEPENDS;ARGS" ${ARGN})
 
-function(add_stack_project target source_dir binary_dir)
-  cmake_parse_arguments(ARG "" "" "DEPENDS;CMAKE_ARGS" ${ARGN})
+  if(ARG_REPOSITORY)
+    set(_download
+      GIT_REPOSITORY "${ARG_REPOSITORY}"
+      GIT_TAG "${ARG_REVISION}"
+      UPDATE_DISCONNECTED TRUE
+    )
+  else()
+    set(_download DOWNLOAD_COMMAND "" UPDATE_COMMAND "")
+  endif()
 
-  # Leave the build step to ExternalProject's default handling so recursive
-  # make invocations inherit the outer jobserver from `cmake --build`.
-  ExternalProject_Add(${target}
-    EXCLUDE_FROM_ALL TRUE
-    SOURCE_DIR "${source_dir}"
-    BINARY_DIR "${binary_dir}"
-    DOWNLOAD_COMMAND ""
-    UPDATE_COMMAND ""
-    LIST_SEPARATOR "|"
-    CMAKE_ARGS
-      ${_stack_common_cmake_args}
-      ${ARG_CMAKE_ARGS}
-    INSTALL_COMMAND
-      ${CMAKE_COMMAND} --install <BINARY_DIR>
+  if(ARG_PATCH)
+    set(_patch
+      PATCH_COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE_DIR=<SOURCE_DIR>"
+        -P "${ARG_PATCH}"
+    )
+  else()
+    set(_patch PATCH_COMMAND "")
+  endif()
+
+  ExternalProject_Add(${name}
+    SOURCE_DIR "${ARG_SOURCE}"
+    BINARY_DIR "${CMAKE_BINARY_DIR}/${name}"
+    ${_download}
+    ${_patch}
+    CMAKE_ARGS ${_common} ${ARG_ARGS}
+    INSTALL_COMMAND ${CMAKE_COMMAND} --install <BINARY_DIR>
     BUILD_ALWAYS TRUE
-    DEPENDS
-      ${ARG_DEPENDS}
+    DEPENDS ${ARG_DEPENDS}
+    USES_TERMINAL_DOWNLOAD TRUE
     USES_TERMINAL_CONFIGURE TRUE
     USES_TERMINAL_BUILD TRUE
     USES_TERMINAL_INSTALL TRUE
   )
 endfunction()
 
-add_stack_project(gtsam_ep
-  "${CMAKE_SOURCE_DIR}/src/gtsam"
-  "${CMAKE_BINARY_DIR}/gtsam"
-  CMAKE_ARGS
-    "-DGTSAM_POSE3_EXPMAP=ON"
-    "-DGTSAM_ROT3_EXPMAP=ON"
-    "-DGTSAM_TANGENT_PREINTEGRATION=OFF"
-    "-DGTSAM_BUILD_TESTS=OFF"
-    "-DGTSAM_BUILD_EXAMPLES_ALWAYS=OFF"
-    "-DGTSAM_BUILD_TIMING_ALWAYS=OFF"
-    "-DGTSAM_BUILD_PYTHON=OFF"
-    "-DGTSAM_BUILD_UNSTABLE=ON"
+stack_project(g2o_ep
+  SOURCE "${_upstream}/g2o"
+  REPOSITORY https://github.com/RainerKuemmerle/g2o.git
+  REVISION fd65627348213d56866b24c0b7d054bcf105f0a5
+  ARGS
+    -DG2O_BUILD_APPS=OFF
+    -DG2O_BUILD_EXAMPLES=OFF
+    -DG2O_BUILD_SLAM2D_TYPES=OFF
+    -DG2O_BUILD_SLAM3D_ADDON_TYPES=OFF
+    -DG2O_BUILD_ICP_TYPES=OFF
+    -DG2O_USE_OPENGL=OFF
+    -DG2O_USE_CHOLMOD=OFF
+    -DBUILD_UNITTESTS=OFF
+    -DBUILD_WITH_MARCH_NATIVE=OFF
 )
 
-add_stack_project(opengv_ep
-  "${CMAKE_SOURCE_DIR}/src/opengv"
-  "${CMAKE_BINARY_DIR}/opengv"
-  DEPENDS
-    gtsam_ep
-  CMAKE_ARGS
-    "-DBUILD_TESTS=OFF"
-    "-DBUILD_PYTHON=OFF"
-    "-DOPENGV_BUILD_WITH_MARCH_NATIVE=OFF"
+stack_project(stella_ep
+  SOURCE "${_upstream}/stella_vslam"
+  REPOSITORY https://github.com/stella-cv/stella_vslam.git
+  REVISION e445b5452535e781fdf6777ec33a06f5f8f5e416
+  DEPENDS g2o_ep
+  PATCH "${CMAKE_SOURCE_DIR}/cmake/PatchStella.cmake"
+  ARGS
+    -DUSE_GTSAM=OFF
+    -DBOW_FRAMEWORK=FBoW
+    -DUSE_CUDA_EFFICIENT_DESCRIPTORS=OFF
+    -DUSE_ARUCO=OFF
+    -DBUILD_TESTS=OFF
+    -DBUILD_WITH_MARCH_NATIVE=OFF
 )
 
-add_stack_project(dbow2_ep
-  "${CMAKE_SOURCE_DIR}/src/DBoW2"
-  "${CMAKE_BINARY_DIR}/DBoW2"
-  DEPENDS
-    opengv_ep
-  CMAKE_ARGS
-    "-DBUILD_Demo=OFF"
+ExternalProject_Add(vdbfusion_source
+  SOURCE_DIR "${_upstream}/vdbfusion"
+  GIT_REPOSITORY https://github.com/PRBonn/vdbfusion.git
+  GIT_TAG 1b22ae8d38db2faab00e9036bef497ddd5f3e377
+  UPDATE_DISCONNECTED TRUE
+  CONFIGURE_COMMAND ""
+  BUILD_COMMAND ""
+  INSTALL_COMMAND ""
 )
 
-add_stack_project(kimera_rpgo_ep
-  "${CMAKE_SOURCE_DIR}/src/Kimera-RPGO"
-  "${CMAKE_BINARY_DIR}/Kimera-RPGO"
-  DEPENDS
-    dbow2_ep
-  CMAKE_ARGS
-    "-DGTSAM_BUILD_TESTS=OFF"
+stack_project(habitat_ep
+  SOURCE "${CMAKE_SOURCE_DIR}/src/habitat-sim"
+  ARGS
+    "-DHABITAT_RUNTIME_DATA_DIR=${CMAKE_SOURCE_DIR}/assets/habitat-sim/data"
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo
+    -DBUILD_ASSIMP_SUPPORT=OFF
+    -DBUILD_PYTHON_BINDINGS=OFF
+    -DBUILD_GUI_VIEWERS=OFF
+    -DBUILD_STEREO_MESH_SUPPORT=ON
+    -DBUILD_WITH_CUDA=OFF
+    -DUSE_SYSTEM_OPENEXR=ON
 )
 
-add_stack_project(habitat_sim_ep
-  "${_habitat_source_dir}"
-  "${CMAKE_BINARY_DIR}/habitat-sim"
-  CMAKE_ARGS
-    "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
-    "-DOpenGL_GL_PREFERENCE=${OpenGL_GL_PREFERENCE}"
-    "-DHABITAT_RUNTIME_DATA_DIR=${_habitat_runtime_data_dir}"
-    "-DBUILD_ASSIMP_SUPPORT=OFF"
-    "-DBUILD_PYTHON_BINDINGS=OFF"
-    "-DBUILD_GUI_VIEWERS=OFF"
-    "-DBUILD_KIMERA_VIEWER_SUPPORT=ON"
-    "-DUSE_SYSTEM_OPENEXR=ON"
+stack_project(runtime_ep
+  SOURCE "${CMAKE_SOURCE_DIR}/src/runtime"
+  DEPENDS stella_ep habitat_ep vdbfusion_source
+  ARGS
+    "-DHABITAT_SIM_BUILD_DIR=${CMAKE_BINARY_DIR}/habitat_ep"
+    "-DVDBFUSION_SOURCE_DIR=${_upstream}/vdbfusion"
+    "-DONNXRUNTIME_ROOT=${ONNXRUNTIME_ROOT}"
+    "-DBUILD_TESTING=${BUILD_TESTING}"
 )
 
-add_stack_project(kimera_vio_ep
-  "${CMAKE_SOURCE_DIR}/src/kimera-vio"
-  "${CMAKE_BINARY_DIR}/kimera-vio"
-  DEPENDS
-    kimera_rpgo_ep
-    habitat_sim_ep
-  CMAKE_ARGS
-    "-DKIMERA_BUILD_TESTS=OFF"
-    "-DKIMERA_DOWNLOAD_VOCABULARY=OFF"
-    "-DKIMERA_BUILD_LEGACY_EXAMPLES=OFF"
-    "-DHABITAT_SIM_ROOT=${_habitat_source_dir}"
-    "-DHABITAT_SIM_BUILD_DIR=${CMAKE_BINARY_DIR}/habitat-sim"
-    "-DHABITAT_SIM_LIB_DIR=${CMAKE_BINARY_DIR}/habitat-sim/RelWithDebInfo/lib"
+add_custom_target(runtime_assets ALL
+  COMMAND ${CMAKE_COMMAND} "-DINSTALL_PREFIX=${_prefix}"
+    "-DRUNTIME_PARAMS_DIR=${CMAKE_SOURCE_DIR}/params/habitat-sim"
+    "-DHABITAT_RUNTIME_ROOT=${CMAKE_SOURCE_DIR}/assets/habitat-sim"
+    -P "${CMAKE_SOURCE_DIR}/cmake/InstallRuntimeAssets.cmake"
+  VERBATIM
 )
 
-add_custom_target(kimera-vio-stack ALL
-  DEPENDS
-    kimera_vio_ep
-    kimera_runtime_assets)
+if(BUILD_TESTING)
+  add_test(NAME pipeline_checks COMMAND "${CMAKE_BINARY_DIR}/runtime_ep/pipeline_checks")
+endif()

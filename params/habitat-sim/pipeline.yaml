@@ -1,0 +1,32 @@
+# Single source of truth for capture, neural depth, and Stella calibration.
+camera:
+  width: 640
+  height: 480
+  fx: 415.69219381653056
+  fy: 415.69219381653056
+  cx: 320.0
+  cy: 240.0
+  baseline_m: 0.1
+  rate_hz: 20.0
+  z_min_m: 0.25
+  z_max_m: 10.0
+pose_source: stella
+depth_source: neural
+provider: migraphx
+migraphx_fp16_enable: false
+model: ../../models/fast_foundationstereo.onnx
+vocabulary: ../../models/orb_vocab.fbow
+cache_dir: ../../build/migraphx-cache
+output_mesh: ../../build/scene.ply
+mapping:
+  voxel_size_m: 0.04
+  sdf_trunc_m: 0.12
+  min_weight: 3.0
+  space_carving: false
+  pixel_stride: 3
+  mesh_every: 5
+simulator:
+  habitat_root: ../../assets/habitat-sim
+  initial_position_m: [5.61743, -1.60025, 0.780787]
+  initial_yaw_deg: 127.157
+  initial_pitch_deg: 0.0
