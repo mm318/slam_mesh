@@ -55,6 +55,15 @@ cmake --build build --parallel 4
   --habitat_scene=data/scene_datasets/habitat-test-scenes/apartment_1.glb
 ```
 
+To use Habitat's exact camera pose and avoid visual tracking loss while keeping
+neural stereo depth, run:
+
+```bash
+./install/bin/stereoMeshHabitatViewer \
+  --habitat_scene=data/scene_datasets/habitat-test-scenes/apartment_1.glb \
+  --pose_source=ground_truth
+```
+
 Move with **WASD**, move down/up with **Z/X**, and look with the arrow keys or
 mouse drag. The reconstruction window supports orbit and pan. Press **Esc** to
 quit and save the mesh to `install/build/scene.ply`.
