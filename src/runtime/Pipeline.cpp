@@ -1,4 +1,5 @@
 #include "Pipeline.hpp"
+#include "StartupProgress.hpp"
 
 #include <glog/logging.h>
 #include <stella_vslam/config.h>
@@ -39,6 +40,8 @@ YAML::Node stellaConfig(const Camera& c) {
 }
 void savePly(const std::string& path, const RenderData& mesh) {
   if (path.empty()) return;
+  std::osyncstream(std::cout)
+      << "[mesh] Saving reconstruction to " << path << std::endl;
   const auto parent = std::filesystem::path(path).parent_path();
   if (!parent.empty()) std::filesystem::create_directories(parent);
   std::ofstream out(path);
@@ -55,7 +58,11 @@ void savePly(const std::string& path, const RenderData& mesh) {
     out << "3 " << mesh.mesh_polygons_.at<int>(i + 1) << ' '
         << mesh.mesh_polygons_.at<int>(i + 2) << ' '
         << mesh.mesh_polygons_.at<int>(i + 3) << '\n';
+  out.close();
   if (!out) throw std::runtime_error("Mesh write failed: " + path);
+  std::osyncstream(std::cout)
+      << "[mesh] Saved " << mesh.mesh_vertices_.rows << " vertices and "
+      << mesh.mesh_polygons_.rows / 4 << " triangles to " << path << std::endl;
 }
 }  // namespace
 Pipeline::Pipeline(PipelineConfig config) : config_(std::move(config)) {
@@ -65,6 +72,7 @@ Pipeline::Pipeline(PipelineConfig config) : config_(std::move(config)) {
   else if (config_.depth_source != "simulator")
     throw std::runtime_error("depth_source must be neural or simulator");
   if (config_.pose_source == "stella") {
+    StartupProgress progress("Loading Stella stereo tracker and vocabulary");
     if (!std::filesystem::is_regular_file(config_.vocabulary))
       throw std::runtime_error("FBoW vocabulary missing: " +
                                config_.vocabulary);
@@ -219,12 +227,18 @@ void Pipeline::track() {
   }
 }
 void Pipeline::depth() {
+  bool first_frame = true;
   while (auto t = tracked_.pop()) {
     DepthFrame d;
     d.tracked = std::move(*t);
-    d.depth =
-        neural_ ? neural_->estimate(d.tracked.frame.left, d.tracked.frame.right)
-                : d.tracked.frame.metric_depth;
+    if (neural_ && first_frame) {
+      StartupProgress progress("Computing first stereo depth frame");
+      d.depth = neural_->estimate(d.tracked.frame.left, d.tracked.frame.right);
+    } else
+      d.depth =
+          neural_ ? neural_->estimate(d.tracked.frame.left, d.tracked.frame.right)
+                  : d.tracked.frame.metric_depth;
+    first_frame = false;
     if (d.depth.empty())
       throw std::runtime_error(
           "Simulator depth was requested but not captured");
@@ -258,6 +272,7 @@ void Pipeline::map() {
     volume->Integrate(points, Eigen::Vector3d(world.block<3, 1>(0, 3)),
                       [](float) { return 1.0f; });
   };
+  bool announced_mesh = false;
   auto extract = [&] {
     auto [vertices, triangles] =
         volume->ExtractTriangleMesh(false, config_.min_weight);
@@ -273,6 +288,12 @@ void Pipeline::map() {
       mesh.mesh_polygons_.at<int>(4 * i) = 3;
       for (int j = 0; j < 3; ++j)
         mesh.mesh_polygons_.at<int>(4 * i + j + 1) = triangles[i][j];
+    }
+    if (!announced_mesh && !triangles.empty()) {
+      std::osyncstream(std::cout)
+          << "[startup] First mesh ready: " << vertices.size() << " vertices and "
+          << triangles.size() << " triangles." << std::endl;
+      announced_mesh = true;
     }
     {
       std::lock_guard lock(mutex_);
@@ -338,6 +359,10 @@ void Pipeline::map() {
     ++integrated_;
     if (integrated_ % config_.mesh_every == 0) extract();
   }
-  if (integrated_ > 0) savePly(config_.output_mesh, extract());
+  if (integrated_ > 0)
+    savePly(config_.output_mesh, extract());
+  else
+    std::osyncstream(std::cout)
+        << "[mesh] No mesh saved: no depth frames were integrated." << std::endl;
 }
 }  // namespace slam_mesh

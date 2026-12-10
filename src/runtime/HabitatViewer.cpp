@@ -21,6 +21,7 @@
 
 #include "Config.hpp"
 #include "Pipeline.hpp"
+#include "StartupProgress.hpp"
 #include "esp/core/Esp.h"
 #include "esp/core/Logging.h"
 #include "esp/gfx/LightSetup.h"
@@ -125,7 +126,9 @@ class DisplayWorker {
   explicit DisplayWorker(std::function<void()> close)
       : thread_([this, close] {
           try {
+            StartupProgress progress("Opening reconstruction viewer");
             OgreViewer viewer(close);
+            progress.finish();
             while (!done_) {
               std::unique_ptr<RenderData> data;
               {
@@ -170,15 +173,31 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
         shared_params_(FLAGS_config, config_.camera) {
     Mn::GL::Renderer::enable(Mn::GL::Renderer::Feature::DepthTest);
     Mn::GL::Renderer::enable(Mn::GL::Renderer::Feature::FaceCulling);
-    setupHabitatSimulator();
-    initializeStartupPose();
-    syncRigTransforms();
+    {
+      StartupProgress progress("Loading Habitat scene and stereo cameras");
+      setupHabitatSimulator();
+      initializeStartupPose();
+      syncRigTransforms();
+    }
     initial_camera_inverse_ = capturePose().inverse();
+    // Show the scene before potentially lengthy GPU session initialization.
+    {
+      StartupProgress progress("Rendering initial stereo preview");
+      renderStereoToDefaultFramebuffer();
+      Mn::GL::defaultFramebuffer.bind();
+      swapBuffers();
+    }
     pipeline_ = std::make_unique<Pipeline>(config_);
     if (FLAGS_visualize)
       display_ =
           std::make_unique<DisplayWorker>([this] { exit_requested_ = true; });
     timeline_.start();
+    std::osyncstream(std::cout)
+        << "[startup] Capture ready; starting live reconstruction." << std::endl;
+    if (!config_.output_mesh.empty())
+      std::osyncstream(std::cout)
+          << "[mesh] On normal exit (Esc), save to " << config_.output_mesh
+          << " (overwrites the previous file)." << std::endl;
     redraw();
   }
   ~HabitatMeshViewer() {
@@ -189,6 +208,8 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
  private:
   static PipelineConfig readConfig() {
     if (FLAGS_config.empty()) FLAGS_config = defaultConfig();
+    std::osyncstream(std::cout)
+        << "[startup] Configuration: " << FLAGS_config << std::endl;
     auto p = loadConfig(FLAGS_config);
     if (!FLAGS_pose_source.empty()) p.pose_source = FLAGS_pose_source;
     if (!FLAGS_depth_source.empty()) p.depth_source = FLAGS_depth_source;
@@ -729,6 +750,8 @@ int main(int argc, char** argv) {
   google::InitGoogleLogging(argv[0]);
   google::ParseCommandLineFlags(&argc, &argv, true);
   try {
+    std::osyncstream(std::cout)
+        << "[startup] Opening Habitat window..." << std::endl;
     HabitatMeshViewer viewer({argc, argv});
     return viewer.exec();
   } catch (const std::exception& e) {

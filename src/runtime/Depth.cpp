@@ -1,4 +1,5 @@
 #include "Depth.hpp"
+#include "StartupProgress.hpp"
 
 #include <algorithm>
 #include <array>
@@ -50,6 +51,11 @@ std::vector<Eigen::Vector3d> unproject(const cv::Mat& z, const Camera& c,
   return result;
 }
 NeuralDepth::NeuralDepth(const PipelineConfig& p) : camera_(p.camera) {
+  StartupProgress progress(
+      "Loading stereo depth model on " +
+      (p.provider == "migraphx"
+           ? std::string("MIGraphX GPU (") + (p.migraphx_fp16 ? "FP16)" : "FP32)")
+           : p.provider));
   if (!std::filesystem::is_regular_file(p.model))
     throw std::runtime_error("Fast-FoundationStereo ONNX model missing: " +
                              p.model);
@@ -82,6 +88,9 @@ NeuralDepth::NeuralDepth(const PipelineConfig& p) : camera_(p.camera) {
     const auto model_cache =
         (std::filesystem::path(p.cache_dir) / identity).string();
     std::filesystem::create_directories(model_cache);
+    std::osyncstream(std::cout)
+        << "[startup] GPU graph cache: " << model_cache
+        << "; uncached kernels may take several minutes to compile." << std::endl;
     // Dictionary options avoid the legacy MIGraphX struct ABI and let the EP
     // manage compilation-cache filenames for its graph partitions.
     options.AppendExecutionProvider(

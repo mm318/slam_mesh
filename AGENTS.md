@@ -187,6 +187,19 @@ journals for diagnostics or remove them between sessions when no longer needed.
 Shutdown drains accepted work and exports a final mesh. Worker exceptions must
 terminate the application with a nonzero status.
 
+Startup stages write flushed messages directly to stdout, independently of glog
+settings. `StartupProgress.hpp` reports elapsed time every five seconds during
+blocking initialization and stops its reporting thread immediately when the
+stage completes or throws. The Habitat stereo preview is presented before
+neural model initialization; first-depth and first-mesh messages identify when
+live reconstruction starts producing results.
+
+Mesh export runs on normal shutdown, including Esc; it does not periodically
+save the live mesh. `output_mesh` selects the PLY file, which is overwritten on
+each export. The application prints the resolved path at startup and confirms
+the vertex/triangle counts after saving. A forced process termination does not
+run this export.
+
 ## Verification
 
 Run from the repository root. Install test-only tools when needed:
@@ -233,6 +246,10 @@ xvfb-run -a ./install/bin/stereoMeshHabitatViewer \
 For viewer changes, follow the screenshot workflow in
 `.github/workflows/test-ci.yml` and inspect the captured image. Check the mesh,
 trajectory/frusta, and stereo insets, not merely process startup.
+For neural startup changes, also check stdout without `--logtostderr`: confirm
+the stereo preview appears before model initialization completes and stages
+lasting over five seconds print elapsed-time updates. Use a separate test
+configuration with its own `output_mesh` to preserve existing reconstructions.
 
 ### Stella tracking
 
