@@ -166,8 +166,19 @@ stereo-only. Ground truth is an explicit verification mode. Tracking loss skips
 fusion. If Stella resets its coordinate frame, start a fresh TSDF and displayed
 trajectory; never fuse observations from different map origins together.
 
+Live stereo insets are published from capture, including frames rejected by
+the tracking queue. They remain live during tracking loss; display snapshots
+do not feed mapping. The reconstruction title reports tracking state, and
+camera frusta are hidden without a valid pose. Loss pauses new fusion until
+Stella relocalizes; the last valid mesh and trajectory remain visible. Mouse
+orbit/pan does not suspend live display updates. The simulator window is named
+`Habitat Stereo View`.
+
 `cmake/PatchStella.cmake` ensures pose optimization runs when all visible
 landmarks are already matched and applies the normal minimum-inlier checks.
+It also registers initial root keyframes in the BoW database for relocalization.
+Relocalization refines and validates existing matches even when every visible
+landmark is already associated and projection search finds no extra candidates.
 Keep the checked patch in sync with any upstream revision change.
 
 One mapping worker owns both integration and mesh extraction, avoiding concurrent
@@ -241,6 +252,10 @@ unprojection, a 90-degree pose/display transform, RGB normalization, queue
 capacity/order/shutdown, and VDBFusion plane meshing. Scene-motion checks use
 real Bullet sphere sweeps to cover all six directions, held keys, large steps,
 wall/floor sliding, corners, sloped surfaces, constant altitude, and narrow gaps.
+Tracking-display checks use real Stella and the installed FBoW vocabulary with
+generated rectified stereo, blank frames, and an explicit simulator-depth test
+source. They verify live insets during loss, retained geometry, fusion pausing,
+and recovery through normal relocalization without a map reset.
 The export compatibility check compares 2D/3D decoder lowering against ONNX's independent reference
 backend, including bias and asymmetric/output padding. The neural contract check
 exercises the real C++ ONNX path with a generated model, including metric scale and

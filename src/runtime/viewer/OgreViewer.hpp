@@ -16,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <opencv2/core.hpp>
+#include <optional>
 #include <string>
 
 #include "viewer/RenderData.hpp"
@@ -51,6 +52,7 @@ class OgreViewer final {
   void updatePointCloud(const RenderData& render_data);
   void updateTrajectory(const RenderData& render_data);
   void updateCameraFrustum(const RenderData& render_data);
+  void updateTrackingStatus(const RenderData& render_data);
   void updateCameraView(const RenderData& render_data);
   void updateCameraInset(const RenderData& render_data);
   void applyCameraView();
@@ -106,6 +108,7 @@ class OgreViewer final {
   cv::Mat inset_texture_cache_right_;
   void* x_display_;
   unsigned long x_window_;
+  std::optional<TrackingStatus> displayed_tracking_status_;
 };
 
 }  // namespace slam_mesh

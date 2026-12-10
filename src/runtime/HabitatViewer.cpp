@@ -165,7 +165,7 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
       : Mn::Platform::Application(
             args,
             Configuration{}
-                .setTitle("Habitat Stereo Mesh")
+                .setTitle("Habitat Stereo View")
                 .setSize({1600, 720})
                 .setWindowFlags(Configuration::WindowFlag::Resizable),
             GLConfiguration{}.setColorBufferSize(Mn::Vector4i(8, 8, 8, 8))),

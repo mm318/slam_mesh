@@ -140,5 +140,8 @@ add_custom_target(runtime_assets ALL
 
 if(BUILD_TESTING)
   add_test(NAME pipeline_checks COMMAND "${CMAKE_BINARY_DIR}/runtime_ep/pipeline_checks")
+  add_test(NAME tracking_display_checks
+    COMMAND "${CMAKE_BINARY_DIR}/runtime_ep/tracking_display_checks" "${_prefix}/models/orb_vocab.fbow")
+  set_tests_properties(tracking_display_checks PROPERTIES TIMEOUT 90)
   add_test(NAME scene_motion_checks COMMAND "${CMAKE_BINARY_DIR}/runtime_ep/scene_motion_checks")
 endif()

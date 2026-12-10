@@ -653,11 +653,6 @@ void OgreViewer::spinOnce(std::unique_ptr<RenderData> display_input) {
     return;
   }
 
-  if (mouse_dragging_) {
-    root_->renderOneFrame();
-    return;
-  }
-
   render(*display_input);
 }
 
@@ -894,12 +889,13 @@ void OgreViewer::createMaterials() {
 }
 
 void OgreViewer::render(const RenderData& render_data) {
+  updateTrackingStatus(render_data);
   updateTexture(render_data);
   updateMesh(render_data);
   updatePointCloud(render_data);
   updateTrajectory(render_data);
   updateCameraFrustum(render_data);
-  updateCameraView(render_data);
+  if (!mouse_dragging_) updateCameraView(render_data);
   updateCameraInset(render_data);
   root_->renderOneFrame();
   pumpWindow();
@@ -1237,6 +1233,7 @@ void OgreViewer::updateCameraFrustum(const RenderData& render_data) {
   }
 
   frustum_object_->clear();
+  if (!render_data.camera_pose_valid_) return;
   const cv::Affine3d& pose = render_data.camera_pose_;
   const cv::Vec3d origin = poseTranslation(pose);
   const double depth = 1.0;
@@ -1286,6 +1283,39 @@ void OgreViewer::updateCameraFrustum(const RenderData& render_data) {
       toOgre(transformPoint(pose, cv::Vec3d(0.0, 0.0, kCameraAxisLength))),
       z_colour);
   frustum_object_->end();
+}
+
+void OgreViewer::updateTrackingStatus(const RenderData& render_data) {
+  if (displayed_tracking_status_ == render_data.tracking_status_) return;
+  displayed_tracking_status_ = render_data.tracking_status_;
+  std::string title = "Stereo Mesh Viewer - ";
+  switch (render_data.tracking_status_) {
+    case TrackingStatus::Initializing:
+      title += "Initializing tracking";
+      break;
+    case TrackingStatus::Tracking:
+      title += "Tracking";
+      break;
+    case TrackingStatus::Lost:
+      title += "Tracking lost (mesh paused)";
+      break;
+    case TrackingStatus::GroundTruth:
+      title += "Ground-truth pose";
+      break;
+  }
+#ifdef SLAM_MESH_HAVE_X11
+  if (x_display_ && x_window_) {
+    auto* display = static_cast<::Display*>(x_display_);
+    const auto window = static_cast<::Window>(x_window_);
+    XStoreName(display, window, title.c_str());
+    XChangeProperty(
+        display, window, XInternAtom(display, "_NET_WM_NAME", False),
+        XInternAtom(display, "UTF8_STRING", False), 8, PropModeReplace,
+        reinterpret_cast<const unsigned char*>(title.c_str()),
+        static_cast<int>(title.size()));
+    XFlush(display);
+  }
+#endif
 }
 
 void OgreViewer::updateCameraView(const RenderData& render_data) {

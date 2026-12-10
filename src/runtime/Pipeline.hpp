@@ -49,6 +49,7 @@ class Pipeline {
   void depth();
   void map();
   void fail(const std::exception& error);
+  void trackingUnavailable(TrackingStatus status);
   PipelineConfig config_;
   std::unique_ptr<stella_vslam::system> slam_;
   std::unique_ptr<NeuralDepth> neural_;

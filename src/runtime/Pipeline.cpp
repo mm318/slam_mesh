@@ -122,6 +122,13 @@ Pipeline::~Pipeline() {
   }
 }
 bool Pipeline::submit(StereoFrame frame) {
+  // Live display must keep advancing even when tracking is lost or overloaded.
+  {
+    std::lock_guard lock(mutex_);
+    current_render_.camera_image_ = frame.left;
+    current_render_.camera_image_right_ = frame.right;
+    render_ = std::make_unique<RenderData>(current_render_);
+  }
   if (!input_.push(std::move(frame))) {
     ++rejected_;
     return false;
@@ -171,9 +178,10 @@ void Pipeline::track() {
       // Pinned Stella returns T_wc directly. Never invert this result.
       auto pose = slam_->feed_stereo_frame(t.frame.left, t.frame.right,
                                            t.frame.timestamp);
-      if (!pose ||
-          slam_->get_frame_publisher()->get_tracking_state() != "Tracking") {
-        ++lost_count_;
+      const auto state = slam_->get_frame_publisher()->get_tracking_state();
+      if (!pose || state != "Tracking") {
+        trackingUnavailable(state == "Initializing" ? TrackingStatus::Initializing
+                                                    : TrackingStatus::Lost);
         continue;
       }
       t.pose = *pose;
@@ -194,28 +202,42 @@ void Pipeline::track() {
         if (!key->will_be_erased() && key->timestamp_ <= t.frame.timestamp &&
             (!t.anchor || key->timestamp_ > t.anchor->timestamp_))
           t.anchor = key;
-      if (!t.anchor) continue;
+      if (!t.anchor) {
+        trackingUnavailable(TrackingStatus::Initializing);
+        continue;
+      }
       // Keep replay anchors in the graph so subsequent loop corrections remain
       // available.
       t.anchor->set_not_to_be_erased();
       t.anchor_to_camera = t.anchor->get_pose_cw() * t.pose;
     } else
       t.pose = t.frame.ground_truth;
-    if (!t.pose.allFinite()) continue;
+    if (!t.pose.allFinite()) {
+      trackingUnavailable(TrackingStatus::Lost);
+      continue;
+    }
     ++tracked_count_;
+    const auto status =
+        slam_ ? TrackingStatus::Tracking : TrackingStatus::GroundTruth;
+    bool status_changed = false;
     {
       std::lock_guard lock(mutex_);
+      status_changed = current_render_.tracking_status_ != status;
       if (display_epoch_ != t.map_epoch) {
+        const auto left = current_render_.camera_image_;
+        const auto right = current_render_.camera_image_right_;
         current_render_ = RenderData{};
+        current_render_.camera_image_ = left;
+        current_render_.camera_image_right_ = right;
         display_epoch_ = t.map_epoch;
       }
+      current_render_.tracking_status_ = status;
+      current_render_.camera_pose_valid_ = true;
       current_render_.camera_pose_ = toCvPose(cameraToDisplay(t.pose));
       Eigen::Matrix4d right = t.pose;
       right.block<3, 1>(0, 3) += t.pose.block<3, 3>(0, 0) *
                                  Eigen::Vector3d(config_.camera.baseline, 0, 0);
       current_render_.camera_pose_right_ = toCvPose(cameraToDisplay(right));
-      current_render_.camera_image_ = t.frame.left;
-      current_render_.camera_image_right_ = t.frame.right;
       current_render_.trajectory_poses_.push_back(current_render_.camera_pose_);
       if (current_render_.trajectory_poses_.size() > 10000)
         current_render_.trajectory_poses_.erase(
@@ -223,7 +245,31 @@ void Pipeline::track() {
             current_render_.trajectory_poses_.begin() + 1000);
       render_ = std::make_unique<RenderData>(current_render_);
     }
+    if (status_changed)
+      std::osyncstream(std::cout)
+          << "[tracking] "
+          << (slam_ ? "Stereo tracking active" : "Ground-truth pose active")
+          << "; fusion enabled." << std::endl;
     tracked_.push(std::move(t));
+  }
+}
+void Pipeline::trackingUnavailable(TrackingStatus status) {
+  ++lost_count_;
+  bool changed;
+  {
+    std::lock_guard lock(mutex_);
+    changed = current_render_.tracking_status_ != status;
+    current_render_.tracking_status_ = status;
+    current_render_.camera_pose_valid_ = false;
+    render_ = std::make_unique<RenderData>(current_render_);
+  }
+  if (changed) {
+    std::osyncstream(std::cout)
+        << "[tracking] "
+        << (status == TrackingStatus::Lost
+                ? "Tracking lost; fusion paused. Return to a previously tracked view to relocalize."
+                : "Initializing tracking; fusion paused.")
+        << std::endl;
   }
 }
 void Pipeline::depth() {

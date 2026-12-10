@@ -3,7 +3,10 @@
 #include <opencv2/core/affine.hpp>
 #include <vector>
 namespace slam_mesh {
+enum class TrackingStatus { Initializing, Tracking, Lost, GroundTruth };
 struct RenderData {
+  TrackingStatus tracking_status_ = TrackingStatus::Initializing;
+  bool camera_pose_valid_ = false;
   cv::Mat mesh_vertices_;
   cv::Mat mesh_polygons_;
   cv::Mat mesh_colors_;
