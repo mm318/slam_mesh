@@ -24,8 +24,7 @@ enum class AssetType {
   Unknown,
   Mp3dMesh,
   InstanceMesh,
-  Navmesh,
-  Primitive,
+  Primitive = 4,
   EndAssetType,
 };
 

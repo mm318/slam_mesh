@@ -296,33 +296,6 @@ class StageAttributes : public AbstractObjectAttributes {
   // Currently not supported
   bool getLoadSemanticMesh() { return get<bool>("loadSemanticMesh"); }
 
-  void setNavmeshAssetHandle(const std::string& nav_asset) {
-    set("nav_asset", nav_asset);
-    setFilePathsAreDirty();
-  }
-  std::string getNavmeshAssetHandle() const {
-    return get<std::string>("nav_asset");
-  }
-
-  /**
-   * @brief Sets the fully-qualified filepath for the navmesh asset to be used
-   * with the stage this attributes describes. This is only used internally and
-   * should not be saved to disk.
-   */
-  void setNavmeshAssetFullPath(const std::string& navmeshAssetHandle) {
-    setHidden("__navmeshAssetFullPath", navmeshAssetHandle);
-    setFilePathsAreDirty();
-  }
-
-  /**
-   * @brief Gets the fully-qualified filepath for the navmesh asset to be used
-   * with the stage this attributes describes. This is only used internally and
-   * should not be saved to disk.
-   */
-  std::string getNavmeshAssetFullPath() const {
-    return get<std::string>("__navmeshAssetFullPath");
-  }
-
   /**
    * @brief Set lighting setup for stage.  Default value comes from
    * @ref esp::sim::SimulatorConfiguration, is overridden by any value set in

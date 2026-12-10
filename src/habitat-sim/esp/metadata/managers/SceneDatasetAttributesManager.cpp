@@ -96,13 +96,6 @@ void SceneDatasetAttributesManager::setValsFromJSONDoc(
   readDatasetJSONCell(dsDir, "scene_instances", jsonConfig,
                       dsAttribs->getSceneInstanceAttributesManager());
 
-  // process navmesh instances
-  // load values into map
-  io::readMember<std::map<std::string, std::string>>(
-      jsonConfig, "navmesh_instances", dsAttribs->editNavmeshMap());
-
-  validateMap(dsDir, "navmesh_instances", dsAttribs->editNavmeshMap());
-
   // process semantic scene descriptor instances, making a map to support
   // key->value tag->path mappings for semantic scene descriptor files.
   std::map<std::string, std::string> semanticPathnameMap;

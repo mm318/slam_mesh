@@ -74,6 +74,12 @@ else()
     "--data-path assets/habitat-sim/data before trying to run the viewer.")
 endif()
 
+# Camera motion only uses collision geometry; do not ship navigation sidecars.
+file(GLOB_RECURSE navigation_assets "${habitat_scene_install_dir}/*.navmesh")
+if(navigation_assets)
+  file(REMOVE ${navigation_assets})
+endif()
+
 if(EXISTS "${habitat_tools_source_dir}")
   file(REMOVE_RECURSE "${habitat_tools_install_dir}")
   run_checked(

@@ -15,7 +15,6 @@
 #include "esp/gfx/RenderTarget.h"
 #include "esp/gfx/WindowlessContext.h"
 #include "esp/gfx/replay/Player.h"
-#include "esp/nav/PathFinder.h"
 #include "esp/physics/PhysicsManager.h"
 #include "esp/scene/SceneManager.h"
 #include "esp/scene/SceneNode.h"
@@ -24,11 +23,6 @@
 #include "SimulatorConfiguration.h"
 
 namespace esp {
-namespace nav {
-class PathFinder;
-struct NavMeshSettings;
-class ActionSpacePathFinder;
-}  // namespace nav
 namespace scene {
 class SemanticScene;
 }  // namespace scene
@@ -412,6 +406,12 @@ class Simulator {
     return esp::physics::RaycastResults();
   }
 
+  /** @brief Sweep a sphere through scene collision geometry. */
+  esp::physics::RaycastResults castSphere(const esp::geo::Ray& ray, double radius,
+                                          double maxDistance) {
+    return physicsManager_->castSphere(ray, radius, maxDistance);
+  }
+
   /**
    * @brief the physical world has a notion of time which passes during
    * animation/simulation/action/etc... Step the physical world forward in time
@@ -496,18 +496,6 @@ class Simulator {
   }
 
   /**
-   * @brief Compute the navmesh for the simulator's current active scene and
-   * assign it to the referenced @ref nav::PathFinder.
-   * @param pathfinder The pathfinder object to which the recomputed navmesh
-   * will be assigned.
-   * @param navMeshSettings The @ref nav::NavMeshSettings instance to
-   * parameterize the navmesh construction.
-   * @return Whether or not the navmesh recomputation succeeded.
-   */
-  bool recomputeNavMesh(nav::PathFinder& pathfinder,
-                        const nav::NavMeshSettings& navMeshSettings);
-
-  /**
    * @brief Get the joined mesh data for all objects in the scene
    * @param includeStaticObjects flag to include static objects
    * @return A shared ptr assets::MeshData with required mesh
@@ -523,20 +511,6 @@ class Simulator {
    */
   assets::MeshData::ptr getJoinedSemanticMesh(
       std::vector<std::uint16_t>& objectIds);
-
-  /**
-   * @brief Set visualization of the current NavMesh @ref pathfinder_ on or off.
-   *
-   * @param visualize Whether or not to visualize the navmesh.
-   * @return Whether or not the NavMesh visualization is active.
-   */
-  bool setNavMeshVisualization(bool visualize);
-
-  /**
-   * @brief Query active state of the current NavMesh @ref pathfinder_
-   * visualization.
-   */
-  bool isNavMeshVisualizationActive();
 
   /**
    * @brief Return a ref to a new drawables in the currently active scene, for
@@ -669,9 +643,6 @@ class Simulator {
 
   bool getSensorObservationSpace(const std::string& sensorUuid,
                                  sensor::ObservationSpace& space);
-
-  nav::PathFinder::ptr getPathFinder() { return pathfinder_; }
-  void setPathFinder(nav::PathFinder::ptr pf);
 
   /**
    * @brief Enable or disable frustum culling (enabled by default)
@@ -832,17 +803,6 @@ class Simulator {
   Simulator() = default;
 
   /**
-   * @brief if Navmesh visualization is active, reset the visualization.
-   */
-  void resetNavMeshVisIfActive() {
-    if (isNavMeshVisualizationActive()) {
-      // if updating pathfinder_ instance, refresh the visualization.
-      setNavMeshVisualization(false);  // first clear the old instance
-      setNavMeshVisualization(true);
-    }
-  }
-
-  /**
    * @brief Builds a scene instance and populates it with initial object
    * layout, if appropriate, based on @ref
    * esp::metadata::attributes::SceneInstanceAttributes referenced by @p
@@ -945,7 +905,6 @@ class Simulator {
   core::Random::ptr random_;
   SimulatorConfiguration config_;
 
-  nav::PathFinder::ptr pathfinder_;
   // state indicating frustum culling is enabled or not
   //
   // TODO:
@@ -956,10 +915,6 @@ class Simulator {
   // in the frontend Currently, we need it defined here, because sensor., e.g.,
   // PinholeCamera requires it when drawing the observation
   bool frustumCulling_ = true;
-
-  //! NavMesh visualization variables
-  int navMeshVisPrimID_ = esp::ID_UNDEFINED;
-  esp::scene::SceneNode* navMeshVisNode_ = nullptr;
 
   /**
    * @brief Tracks whether or not the simulator was initialized

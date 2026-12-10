@@ -84,7 +84,7 @@ minival/
 00805-SUHsP6z2gcJ/    hm3d_minival_basis.scene_dataset_config.json
 
 > ls <PATH TO HM3D>/minival/00800-TEEsavR23oF/
-TEEsavR23oF.basis.glb       TEEsavR23oF.basis.navmesh
+TEEsavR23oF.basis.glb
 TEEsavR23oF.semantic.glb    TEEsavR23oF.semantic.txt
 ```
 Note that there may be more files in `<PATH TO HM3D>/minival/00800-TEEsavR23oF/` if the full HM3D dataset is downloaded. Most importantly, ensure that the `hm3d_annotated_*`, `*.semantic.glb`, and `*.semantic.txt` files are present.
@@ -211,7 +211,6 @@ assimp export <PLY FILE> <GLB PATH>
 
 The exported `*.glb` files can directly be used with Habitat-Sim versions >= 2.0.
 
-Note: Depending on the configured radius and height of the agent, certain scans may have no navigable locations on the navmesh (~200). These scenes can be filtered out by checking if `sim.pathfinder.is_loaded` is False.
 
 ___
 

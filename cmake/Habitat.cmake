@@ -44,8 +44,6 @@ set(HABITAT_SIM_LINK_LIBS
   "${HABITAT_SIM_LIB_DIR}/libMagnumPrimitives.a"
   "${HABITAT_SIM_LIB_DIR}/magnum/imageconverters/libAnyImageConverter.a"
   "${HABITAT_SIM_LIB_DIR}/libtinyxml2.a"
-  "${HABITAT_SIM_LIB_DIR}/libDetour.a"
-  "${HABITAT_SIM_LIB_DIR}/libRecast.a"
   "${HABITAT_SIM_LIB_DIR}/libatomic_wait.a"
   OpenMP::OpenMP_CXX
   "${HABITAT_SIM_LIB_DIR}/libMagnumWindowlessEglApplication.a"

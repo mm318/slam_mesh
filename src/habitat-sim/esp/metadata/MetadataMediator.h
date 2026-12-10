@@ -287,27 +287,6 @@ class MetadataMediator {
   }
 
   /**
-   * @brief Return copy of map of current active dataset's navmesh handles.
-   */
-  std::map<std::string, std::string> getActiveNavmeshMap() {
-    return std::map<std::string, std::string>(
-        getActiveDSAttribs()->getNavmeshMap());
-  }  // getActiveNavmeshMap
-
-  /**
-   * @brief Return the file path of the specified navmesh in the current active
-   * dataset
-   * @param navMeshHandle The dataset library handle of the navmesh
-   * @return The file path of the navmesh.
-   */
-  std::string getNavmeshPathByHandle(const std::string& navMeshHandle) {
-    return getFilePathForHandle(navMeshHandle,
-                                getActiveDSAttribs()->getNavmeshMap(),
-                                "<getNavmeshPathByHandle>");
-
-  }  // MetadataMediator::getNavmeshPathByHandle
-
-  /**
    * @brief Returns an appropriate @ref esp::metadata::attributes::SceneInstanceAttributes
    * corresponding to the passed sceneID/name.  For back-compat, this function
    * needs to manage various conditions pertaining to the passed name.  It will
@@ -577,26 +556,12 @@ class MetadataMediator {
 
  protected:
   /**
-   * @brief Return the file path corresponding to the passed handle in the
-   * current active dataset
-   * @param assetHandle The dataset library handle of the desired asset
-   * @param assetMapping The mappings to use to get the asset file path.
-   * @param msgString A message string to describe any issues encountered,
-   * consisting of who called this function.
-   * @return The file path of the asset.
-   */
-  std::string getFilePathForHandle(
-      const std::string& assetHandle,
-      const std::map<std::string, std::string>& assetMapping,
-      const std::string& msgString);
-
-  /**
    * @brief This will create a new, empty @ref esp::metadata::attributes::SceneInstanceAttributes
    * with the passed name, and create a SceneObjectInstance for the stage also
    * using the passed name. It is assuming that the dataset has the stage
    * registered, and that the calling function will register the created
-   * SceneInstance with the dataset.  This method will also register navmesh
-   * and scene descriptor file paths that are synthesized for newly made
+   * SceneInstance with the dataset. This method also registers scene
+   * descriptor file paths that are synthesized for newly made
    * SceneInstanceAttributes. TODO: get rid of these fields in
    * stageAttributes.
    *

@@ -102,20 +102,6 @@ if(BUILD_WITH_AUDIO)
   )
 endif()
 
-# recast
-set(RECASTNAVIGATION_DEMO OFF CACHE BOOL "RECASTNAVIGATION_DEMO" FORCE)
-set(RECASTNAVIGATION_TESTS OFF CACHE BOOL "RECASTNAVIGATION_TESTS" FORCE)
-set(RECASTNAVIGATION_EXAMPLES OFF CACHE BOOL "RECASTNAVIGATION_EXAMPLES" FORCE)
-# Temp BUILD_SHARED_LIBS override for Recast, has to be reset back after to avoid affecting Bullet (which needs shared) and potentially other submodules
-set(_PREV_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
-set(BUILD_SHARED_LIBS OFF)
-include(GNUInstallDirs)
-add_subdirectory("${DEPS_DIR}/recastnavigation/Recast")
-add_subdirectory("${DEPS_DIR}/recastnavigation/Detour")
-set(BUILD_SHARED_LIBS ${_PREV_BUILD_SHARED_LIBS})
-# Needed so that Detour doesn't hide the implementation of the method on dtQueryFilter
-target_compile_definitions(Detour PUBLIC DT_VIRTUAL_QUERYFILTER)
-
 if(BUILD_PYTHON_BINDINGS)
   # Before calling find_package(PythonInterp) search for python executable not
   # in the default paths to pick up activated virtualenv/conda python

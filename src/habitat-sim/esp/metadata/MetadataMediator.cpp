@@ -498,24 +498,6 @@ MetadataMediator::makeSceneAndReferenceStage(
       dsSceneAttrMgr->createEmptyInstanceAttributes(
           stageAttributes->getHandle(), stageAttributes));
 
-  // The following is to manage stage configs that have navmesh handles defined
-  // in them. This mechanism has been deprecated, but in order to provide
-  // backwards compatibility, we are going to support these values here when we
-  // synthesize a non-existing scene instance attributes only.
-
-  // add a ref to the navmesh path from the stage attributes to scene
-  // attributes, giving it an appropriately obvious name. This entails adding
-  // the path itself to the dataset, if it does not already exist there, keyed
-  // by the ref that the scene attributes will use.
-  std::pair<std::string, std::string> navmeshEntry =
-      datasetAttr->addNavmeshPathEntry(
-          sceneName, stageAttributes->getNavmeshAssetFullPath(), false);
-  // navmeshEntry holds the navmesh key-value in the dataset to use by this
-  // scene instance. NOTE : the key may have changed from what was passed if a
-  // collision occurred with same key but different value, so we need to add
-  // this key to the Scene Instance Attributes.
-  sceneInstanceAttributes->setNavmeshHandle(navmeshEntry.first);
-
   // The following is to manage stage configs that have semantic scene
   // descriptor ("house file") handles in them. These will be used first to see
   // if an existing Semantic attributes/config exists with the given name, and
@@ -578,20 +560,6 @@ MetadataMediator::getSceneInstanceUserConfiguration(
   return nullptr;
 
 }  // MetadataMediator::getSceneInstanceUserConfiguration
-
-std::string MetadataMediator::getFilePathForHandle(
-    const std::string& assetHandle,
-    const std::map<std::string, std::string>& assetMapping,
-    const std::string& msgString) {
-  std::map<std::string, std::string>::const_iterator mapIter =
-      assetMapping.find(assetHandle);
-  if (mapIter == assetMapping.end()) {
-    ESP_WARNING() << msgString << ": Unable to find file path for"
-                  << assetHandle << ", so returning empty string.";
-    return "";
-  }
-  return mapIter->second;
-}  // MetadataMediator::getFilePathForHandle
 
 std::string MetadataMediator::getDatasetsOverview() const {
   // reserve space for info strings for all scene datasets

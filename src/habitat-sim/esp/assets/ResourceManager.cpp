@@ -71,7 +71,6 @@
 #include "esp/scene/SceneManager.h"
 #include "esp/scene/SemanticScene.h"
 
-#include "esp/nav/PathFinder.h"
 
 #ifdef ESP_BUILD_WITH_BULLET
 #include "esp/physics/bullet/BulletPhysicsManager.h"
@@ -1833,70 +1832,6 @@ bool ResourceManager::buildTrajectoryVisualization(
 
   return true;
 }  // ResourceManager::loadTrajectoryVisualization
-
-int ResourceManager::loadNavMeshVisualization(esp::nav::PathFinder& pathFinder,
-                                              scene::SceneNode* parent,
-                                              DrawableGroup* drawables) {
-  int navMeshPrimitiveID = ID_UNDEFINED;
-
-  if (!pathFinder.isLoaded()) {
-    return navMeshPrimitiveID;
-  }
-
-  if (!getCreateRenderer()) {
-    return navMeshPrimitiveID;
-  }
-
-  // create the mesh
-  std::vector<Mn::UnsignedInt> indices;
-  std::vector<Mn::Vector3> positions;
-
-  const MeshData::ptr navMeshData = pathFinder.getNavMeshData();
-
-  // add the vertices
-  positions.resize(navMeshData->vbo.size());
-  for (size_t vix = 0; vix < navMeshData->vbo.size(); ++vix) {
-    positions[vix] = Mn::Vector3{navMeshData->vbo[vix]};
-  }
-
-  indices.resize(navMeshData->ibo.size() * 2);
-  for (size_t ix = 0; ix < navMeshData->ibo.size();
-       ix += 3) {  // for each triangle, create lines
-    size_t nix = ix * 2;
-    indices[nix] = navMeshData->ibo[ix];
-    indices[nix + 1] = navMeshData->ibo[ix + 1];
-    indices[nix + 2] = navMeshData->ibo[ix + 1];
-    indices[nix + 3] = navMeshData->ibo[ix + 2];
-    indices[nix + 4] = navMeshData->ibo[ix + 2];
-    indices[nix + 5] = navMeshData->ibo[ix];
-  }
-
-  // create a temporary mesh object referencing the above data
-  Mn::Trade::MeshData visualNavMesh{
-      Mn::MeshPrimitive::Lines,
-      {},
-      indices,
-      Mn::Trade::MeshIndexData{indices},
-      {},
-      positions,
-      {Mn::Trade::MeshAttributeData{Mn::Trade::MeshAttribute::Position,
-                                    Cr::Containers::arrayView(positions)}}};
-
-  // compile and add the new mesh to the structure
-  navMeshPrimitiveID = nextPrimitiveMeshId;
-  primitive_meshes_[nextPrimitiveMeshId++] =
-      std::make_unique<Mn::GL::Mesh>(Mn::MeshTools::compile(visualNavMesh));
-
-  if (parent != nullptr && drawables != nullptr &&
-      navMeshPrimitiveID != ID_UNDEFINED) {
-    // create the drawable
-    addPrimitiveToDrawables(navMeshPrimitiveID, *parent, drawables);
-    parent->setMeshBB(Mn::Math::minmax(positions));
-    parent->computeCumulativeBB();
-  }
-
-  return navMeshPrimitiveID;
-}  // ResourceManager::loadNavMeshVisualization
 
 namespace {
 /**

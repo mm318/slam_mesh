@@ -27,8 +27,6 @@ StageAttributes::StageAttributes(const std::string& handle)
   // AssetType::InstanceMesh->standard semantic mesh handling
   initSemanticAssetTypeEnum(AssetType::InstanceMesh);
   // set empty defaults for handles
-  init("nav_asset", "");
-  setHidden("__navmeshAssetFullPath", "");
   init("semantic_asset", "");
   setHidden("__semanticAssetFullPath", "");
   init("semantic_descriptor_filename", "");
@@ -47,7 +45,6 @@ void StageAttributes::writeValuesToJsonInternal(
     writeValueToJson("semantic_front", jsonObj, allocator);
   }
   writeValueToJson("has_semantic_textures", jsonObj, allocator);
-  writeValueToJson("nav_asset", jsonObj, allocator);
   writeValueToJson("semantic_asset", jsonObj, allocator);
   writeValueToJson("semantic_descriptor_filename", jsonObj, allocator);
 
@@ -62,7 +59,7 @@ std::string StageAttributes::getAbstractObjectInfoHeaderInternal() const {
 
   Cr::Utility::formatInto(
       res, res.length(), "{}",
-      "Has Semantic Texture,Navmesh Handle,Semantic Asset Handle,Semantic "
+      "Has Semantic Texture,Semantic Asset Handle,Semantic "
       "Descriptor Filename,Light Setup,");
   return res;
 }
@@ -76,9 +73,9 @@ std::string StageAttributes::getAbstractObjectInfoInternal() const {
                             getAsString("semantic_up"),
                             getAsString("semantic_front"));
   }
-  Cr::Utility::formatInto(res, res.length(), "{},{},{},{},{}",
+  Cr::Utility::formatInto(res, res.length(), "{},{},{},{}",
                           getAsString("has_semantic_textures"),
-                          getNavmeshAssetHandle(), getSemanticAssetHandle(),
+                          getSemanticAssetHandle(),
                           getSemanticDescriptorFilename(), getLightSetupKey());
   return res;
 }

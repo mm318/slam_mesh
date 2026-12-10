@@ -286,7 +286,6 @@ SceneInstanceAttributes::SceneInstanceAttributes(const std::string& handle)
   // defaults to asset local
   init("translation_origin",
        getTranslationOriginName(SceneInstanceTranslationOrigin::AssetLocal));
-  init("navmesh_instance", "");
   init("semantic_scene_instance", "");
   // get refs to internal subconfigs for object and ao instances
   objInstConfig_ = editSubconfig<Configuration>("object_instances");
@@ -358,7 +357,6 @@ void SceneInstanceAttributes::writeValuesToJson(
     writeValueToJson("translation_origin", jsonObj, allocator);
   }
   writeValueToJson("default_lighting", jsonObj, allocator);
-  writeValueToJson("navmesh_instance", jsonObj, allocator);
   writeValueToJson("semantic_scene_instance", jsonObj, allocator);
   writeValueToJson("default_pbr_shader_config", jsonObj, allocator);
 }  // SceneInstanceAttributes::writeValuesToJson
@@ -467,10 +465,10 @@ std::string SceneInstanceAttributes::getObjectInfoInternal() const {
 
   std::string res = Cr::Utility::formatString(
       "\nDefault Translation Origin,Default Lighting,Default PBR Shader "
-      "Config,Navmesh Handle,Semantic "
-      "Scene Descriptor Handle,\n{},{},{},{},{}\n",
+      "Config,Semantic "
+      "Scene Descriptor Handle,\n{},{},{},{}\n",
       getTranslationOriginName(getTranslationOrigin()), getLightingHandle(),
-      getDefaultPbrShaderAttributesHandle(), getNavmeshHandle(),
+      getDefaultPbrShaderAttributesHandle(),
       getSemanticSceneHandle());
 
   // stage instance info

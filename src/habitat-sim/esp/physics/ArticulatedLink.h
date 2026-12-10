@@ -41,8 +41,7 @@ class ArticulatedLink : public RigidBase {
   //! Get the link's index within its multibody
   int getIndex() const { return mbIndex_; }
 
-  //! List of visual components attached to this link. Used for NavMesh
-  //! recomputation. Each entry is a child node of this link's node and a string
+  //! List of visual components attached to this link. Each entry is a child node of this link's node and a string
   //! key to reference the asset in ResourceManager.
   std::vector<std::pair<esp::scene::SceneNode*, std::string>>
       visualAttachments_;

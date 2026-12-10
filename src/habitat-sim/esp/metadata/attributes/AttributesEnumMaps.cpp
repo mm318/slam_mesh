@@ -14,7 +14,6 @@ const std::map<std::string, AssetType> AssetTypeNamesMap = {
     {"unknown", AssetType::Unknown},
     {"mp3d", AssetType::Mp3dMesh},
     {"semantic", AssetType::InstanceMesh},
-    {"navmesh", AssetType::Navmesh},
     {"primitive", AssetType::Primitive}};
 
 std::string getAssetTypeName(AssetType assetTypeEnum) {

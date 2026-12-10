@@ -42,7 +42,6 @@ class SceneDatasetAttributes : public AbstractAttributes {
     sceneInstanceAttributesManager_ = nullptr;
     semanticAttributesManager_ = nullptr;
     stageAttributesManager_ = nullptr;
-    navmeshMap_.clear();
   }
 
   /**
@@ -120,36 +119,6 @@ class SceneDatasetAttributes : public AbstractAttributes {
   void setDefaultMaterialIsPBR(bool default_material_is_pbr) {
     set("default_material_is_pbr", default_material_is_pbr);
   }
-
-  /**
-   * @brief Return the map for navmesh file locations
-   */
-  const std::map<std::string, std::string>& getNavmeshMap() const {
-    return navmeshMap_;
-  }
-
-  /**
-   * @brief Only SceneDatasetAttributesManager should directly edit navemesh and
-   * semantic scene descriptor maps. Return the map for navmesh file locations
-   * for building/modification
-   */
-  std::map<std::string, std::string>& editNavmeshMap() { return navmeshMap_; }
-
-  /**
-   * @brief Add an entry to the @ref navmeshMap_ with the passed key.  If @p overwrite
-   * then overwrite existing entry, otherwise will modify key and add value with
-   * modified key.  Returns pair of added Key-Value.
-   * @param key The handle for the navmesh path to add
-   * @param path The path to the navmesh asset to add
-   * @param overwrite Whether to overwrite existing entries or not
-   * @return Key-Value pair for path being added.
-   */
-  std::pair<std::string, std::string> addNavmeshPathEntry(
-      const std::string& key,
-      const std::string& path,
-      bool overwrite = false) {
-    return addNewValToMap(key, path, overwrite, navmeshMap_, "<navmesh>");
-  }  // addNavmeshPathEntry
 
   /**
    * @brief Find or create a @ref esp::metadata::attributes::SemanticAttributes
@@ -250,7 +219,7 @@ class SceneDatasetAttributes : public AbstractAttributes {
    * @brief Add the passed @p sceneInstance to the dataset, verifying that all
    * the attributes and assets references in the scene instance exist, and if
    * so adding them.  This is to handle the addition of an existing
-   * sceneInstance that might reference stages, objects, navmeshes, etc. that
+   * sceneInstance that might reference stages and objects that
    * do not exist in the dataset.
    * @param sceneInstance A pointer to a @ref metadata::attributes::SceneInstanceAttributes.  It is assumed the @p
    * sceneInstance at least references a valid stage.
@@ -423,30 +392,6 @@ class SceneDatasetAttributes : public AbstractAttributes {
   std::string getObjectInfoInternal() const override;
 
   /**
-   * @brief This will add a navmesh entry or a semantic scene descriptor entry
-   * to the appropriate map.  It checks if a value already exists at the
-   * specified @p key , and if not adds the @p path to the map at the given key
-   * value.  If a value does exist at the specified key, it checks if it is the
-   * same value as @p path . If so nothing is done, but if not, then it is
-   * either overwritten or the key is modified until an available key is found,
-   * which is then used to add the new entry, depending on @p overwrite .
-   *
-   * @param key The key to attempt to add the new value at.  This key may be
-   * modified if collisions are found and @p overwrite is false.
-   * @param path The location of the desired asset being added to the path.
-   * @param overwrite Whether to overwrite a found, existing entry at @p key .
-   * @param map The map to modify
-   * @param descString The calling method, to provide context for log messages.
-   * @return the key-value pair that is actually added to the map.
-   */
-  std::pair<std::string, std::string> addNewValToMap(
-      const std::string& key,
-      const std::string& path,
-      bool overwrite,
-      std::map<std::string, std::string>& map,
-      const std::string& descString);
-
-  /**
    * @brief Manages all construction and access to articulated object attributes
    * from this dataset.
    */
@@ -488,12 +433,6 @@ class SceneDatasetAttributes : public AbstractAttributes {
    * dataset.
    */
   managers::StageAttributesManager::ptr stageAttributesManager_ = nullptr;
-  /**
-   * @brief Maps names specified in dataset_config file to paths for
-   * navmeshes.
-   */
-  std::map<std::string, std::string> navmeshMap_;
-
   /**
    * list of key-value pairs of region names to PbrShaderConfigs
    */

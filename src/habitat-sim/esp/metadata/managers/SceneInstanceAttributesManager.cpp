@@ -266,17 +266,6 @@ void SceneInstanceAttributesManager::setValsFromJSONDoc(
         << attribsDispName << "`.";
   }
 
-  std::string navmeshName = "";
-  if (io::readMember<std::string>(jsonConfig, "navmesh_instance",
-                                  navmeshName)) {
-    // if "navmesh_instance" is specified in scene json set value.
-    attribs->setNavmeshHandle(navmeshName);
-  } else {
-    ESP_VERY_VERBOSE(Mn::Debug::Flag::NoSpace)
-        << "No navmesh_instance specified for Scene Instance `"
-        << attribsDispName << "`.";
-  }
-
   std::string semanticDesc = "";
   // Check for Semantic Scene specification
   if (io::readMember<std::string>(jsonConfig, "semantic_scene_instance",

@@ -77,9 +77,6 @@ class ArticulatedObject;
 class PhysicsManager;
 class RigidObject;
 }  // namespace physics
-namespace nav {
-class PathFinder;
-}
 namespace assets {
 class BaseMesh;
 struct CollisionMeshData;
@@ -467,22 +464,6 @@ class ResourceManager {
    * @param primitiveID The key of the primitive in @ref primitive_meshes_.
    */
   void removePrimitiveMesh(int primitiveID);
-
-  /**
-   * @brief Generate a new primitive mesh asset for the NavMesh loaded in the
-   * provided PathFinder object.
-   *
-   * If parent and drawables are provided, create the Drawable and render the
-   * NavMesh.
-   * @param pathFinder Holds the NavMesh information.
-   * @param parent The new Drawable is attached to this node.
-   * @param drawables The group with which the new Drawable will be rendered.
-   * @return The primitive ID of the new object or @ref ID_UNDEFINED if
-   * construction failed.
-   */
-  int loadNavMeshVisualization(esp::nav::PathFinder& pathFinder,
-                               scene::SceneNode* parent,
-                               DrawableGroup* drawables);
 
   /**
    * @brief Generate a tube following the passed trajectory of points.

@@ -441,17 +441,6 @@ if(BUILD_WITH_BULLET)
 endif() #BUILD_WITH_BULLET
 
 #################
-## nav
-# cmake-format: off
-set(nav_SOURCES
-  nav/GreedyFollower.cpp
-  nav/GreedyFollower.h
-  nav/PathFinder.cpp
-  nav/PathFinder.h
-)
-# cmake-format: on
-
-#################
 ## sensor
 set(
   sensor_SOURCES
@@ -518,7 +507,6 @@ set(
   ${io_SOURCES}
   ${scene_SOURCES}
   ${physics_SOURCES}
-  ${nav_SOURCES}
   ${sensor_SOURCES}
   ${sim_SOURCES}
 )
@@ -530,8 +518,7 @@ add_library(
 
 target_include_directories(
   habitat_sim PUBLIC ${PROJECT_BINARY_DIR}
-  PRIVATE "${DEPS_DIR}/tinyxml2" "${DEPS_DIR}/recastnavigation/Detour/Include"
-          "${DEPS_DIR}/recastnavigation/Recast/Include"
+  PRIVATE "${DEPS_DIR}/tinyxml2"
 )
 
 if(BUILD_WITH_CUDA)
@@ -575,7 +562,7 @@ target_link_libraries(
          MagnumPlugins::PrimitiveImporter
          Corrade::Utility
          Magnum::AnyImageConverter
-  PRIVATE tinyxml2 Detour Recast
+  PRIVATE tinyxml2
 )
 
 if(BUILD_WITH_BACKGROUND_RENDERER)

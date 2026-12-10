@@ -202,6 +202,9 @@ class BulletPhysicsManager : public PhysicsManager {
                          double maxDistance = 100.0,
                          double bufferDistance = 0.08) override;
 
+  RaycastResults castSphere(const esp::geo::Ray& ray, double radius,
+                             double maxDistance) override;
+
   /**
    * @brief Query the number of contact points that were active during the
    * collision detection check.

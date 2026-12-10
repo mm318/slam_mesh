@@ -809,6 +809,18 @@ class PhysicsManager : public std::enable_shared_from_this<PhysicsManager> {
     return results;
   }
 
+  /** @brief Sweep a sphere along a ray; return the nearest collision.
+   * Hit distance is in units of ray length, as in castRay().
+   */
+  virtual RaycastResults castSphere(const esp::geo::Ray& ray,
+                                    CORRADE_UNUSED double radius,
+                                    CORRADE_UNUSED double maxDistance) {
+    ESP_ERROR() << "Sphere sweeps require Bullet physics.";
+    RaycastResults results;
+    results.ray = ray;
+    return results;
+  }
+
   /**
    * @brief returns the wrapper manager for the currently created rigid
    * objects.

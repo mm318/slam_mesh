@@ -105,12 +105,6 @@ StageAttributes::ptr StageAttributesManager::initNewObjectInternal(
         [newAttributes](const std::string& newHandle) {
           newAttributes->setCollisionAssetHandle(newHandle);
         });
-    // navmesh asset handle
-    setFilenameFromDefaultTag(newAttributes,
-                              newAttributes->getNavmeshAssetHandle(),
-                              [newAttributes](const std::string& newHandle) {
-                                newAttributes->setNavmeshAssetHandle(newHandle);
-                              });
     // Semantic Scene Descriptor text filehandle
     setFilenameFromDefaultTag(
         newAttributes, newAttributes->getSemanticDescriptorFilename(),
@@ -148,19 +142,6 @@ StageAttributes::ptr StageAttributesManager::initNewObjectInternal(
     if (attributesHandle != "NONE") {
       // TODO when all datasets have configuration support, get rid of all these
       // default settings
-
-      // set defaults for navmesh, semantic mesh and lexicon handles
-      // start with root stage name, including path but without final extension
-      // default navmesh should have .navmesh ext
-      if (newAttributes->getNavmeshAssetHandle().empty()) {
-        std::string navmeshFilename =
-            this->findFilenameUsingCriteria(attributesHandle, {".navmesh"});
-        // if present, file was found, so set value (overriding attributes
-        // default)
-        if (!navmeshFilename.empty()) {
-          newAttributes->setNavmeshAssetHandle(navmeshFilename);
-        }
-      }
 
       if (newAttributes->getSemanticDescriptorFilename().empty()) {
         // Build default semantic descriptor file name, using extensions of
@@ -333,18 +314,6 @@ void StageAttributesManager::setValsFromJSONDoc(
   // instance
   stageAttributes->initSemanticAssetTypeEnum(AssetType::InstanceMesh);
 
-  std::string navmeshFName = "";
-  if (io::readMember<std::string>(jsonConfig, "nav_asset", navmeshFName)) {
-    // if "nav mesh" is specified in stage json set value (override default).
-    // navmesh filename might already be fully qualified; if not, might just be
-    // file name
-    if (!Corrade::Utility::Path::exists(navmeshFName) &&
-        !navmeshFName.empty()) {
-      navmeshFName = Cr::Utility::Path::join(stageLocFileDir, navmeshFName);
-    }
-    stageAttributes->setNavmeshAssetHandle(navmeshFName);
-  }
-
   std::string semanticSceneDescriptor = "";
   if (io::readMember<std::string>(jsonConfig, "semantic_descriptor_filename",
                                   semanticSceneDescriptor)) {
@@ -472,8 +441,7 @@ void StageAttributesManager::finalizeAttrPathsBeforeRegister(
       << stageAttributes->getRenderAssetHandle() << "`: Render FQ `"
       << stageAttributes->getRenderAssetFullPath() << "`| Collision rel `"
       << stageAttributes->getCollisionAssetHandle() << "`| Collision FQ `"
-      << stageAttributes->getCollisionAssetFullPath() << "`| navmesh rel `"
-      << stageAttributes->getNavmeshAssetHandle() << "`| semantic asset rel `"
+      << stageAttributes->getCollisionAssetFullPath() << "`| semantic asset rel `"
       << stageAttributes->getSemanticAssetHandle()
       << "`| semantic descriptor rel `"
       << stageAttributes->getSemanticDescriptorFilename() << "`| file dir `"
@@ -514,17 +482,6 @@ void StageAttributesManager::finalizeAttrPathsBeforeRegister(
     // If handle refs a prim then just copy it over to full path
     stageAttributes->setCollisionAssetFullPath(collisionAssetHandle);
   }
-  // filter filepaths of full path qualifiers
-  // Navmesh asset filename
-  this->filterAttribsFilenames(
-      stageAttributes, stageAttributes->getNavmeshAssetHandle(),
-      stageAttributes->getNavmeshAssetFullPath(),
-      [stageAttributes](const std::string& navmeshAsset) {
-        stageAttributes->setNavmeshAssetHandle(navmeshAsset);
-      },
-      [stageAttributes](const std::string& navmeshAsset) {
-        stageAttributes->setNavmeshAssetFullPath(navmeshAsset);
-      });
   // Semantic asset filename
   this->filterAttribsFilenames(
       stageAttributes, stageAttributes->getSemanticAssetHandle(),
@@ -551,8 +508,7 @@ void StageAttributesManager::finalizeAttrPathsBeforeRegister(
       << stageAttributes->getRenderAssetHandle() << "`: Render FQ `"
       << stageAttributes->getRenderAssetFullPath() << "`| Collision rel `"
       << stageAttributes->getCollisionAssetHandle() << "`| Collision FQ `"
-      << stageAttributes->getCollisionAssetFullPath() << "`| navmesh rel `"
-      << stageAttributes->getNavmeshAssetHandle() << "`| semantic asset rel `"
+      << stageAttributes->getCollisionAssetFullPath() << "`| semantic asset rel `"
       << stageAttributes->getSemanticAssetHandle()
       << "`| semantic descriptor rel `"
       << stageAttributes->getSemanticDescriptorFilename() << "`| file dir `"

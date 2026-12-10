@@ -200,6 +200,25 @@ each export. The application prints the resolved path at startup and confirms
 the vertex/triangle counts after saving. A forced process termination does not
 run this export.
 
+WASD and Z/X use the same Bullet sphere sweep against actual scene geometry.
+`SceneMotion.hpp` limits the full requested displacement, then slides remaining
+motion along up to three contact planes. Diagonal input is normalized. The
+collision sphere encloses both stereo cameras plus near-plane clearance; its
+radius is 20 cm with the default calibration. Horizontal movement preserves
+camera altitude. The viewer does not step a dynamics simulation.
+
+Habitat has no navigation configuration, pathfinder, navigation-mesh loading,
+generation, serialization, or visualization APIs. The simulator builds without
+Recast or Detour. Startup requires `simulator.initial_position_m` in scene
+coordinates; optional default yaw uses scene geometry bounds. Only scene
+collision geometry governs movement. Navigation sidecars are excluded from
+installed runtime assets.
+
+For simulator dependency changes, check the executable and `libhabitat_sim.a`
+with `nm -C`: neither may contain `esp::nav::`, `PathFinder`, `NavMesh`, or
+Recast/Detour implementation symbols. Their libraries must not appear in the
+runtime link command.
+
 ## Verification
 
 Run from the repository root. Install test-only tools when needed:
@@ -219,8 +238,10 @@ python3 tests/neural_contract.py build/runtime_ep/depth_probe
 
 The C++ checks cover disparity/depth scale, invalid-value masking, plane
 unprojection, a 90-degree pose/display transform, RGB normalization, queue
-capacity/order/shutdown, and VDBFusion plane meshing. The export compatibility
-check compares 2D/3D decoder lowering against ONNX's independent reference
+capacity/order/shutdown, and VDBFusion plane meshing. Scene-motion checks use
+real Bullet sphere sweeps to cover all six directions, held keys, large steps,
+wall/floor sliding, corners, sloped surfaces, constant altitude, and narrow gaps.
+The export compatibility check compares 2D/3D decoder lowering against ONNX's independent reference
 backend, including bias and asymmetric/output padding. The neural contract check
 exercises the real C++ ONNX path with a generated model, including metric scale and
 rejection of invalid tensors/missing models. It does not test learned depth.

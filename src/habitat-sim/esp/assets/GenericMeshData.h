@@ -56,8 +56,7 @@ class GenericMeshData : public BaseMesh {
 
   /**
    * @brief Set mesh data from external source, and sets the @p collisionMesh_
-   * references.  Can be used for meshDatas that are manually synthesized, such
-   * as NavMesh.
+   * references. Can be used for manually synthesized mesh data.
    * @param meshData the meshData to be assigned.
    */
   void setMeshData(Magnum::Trade::MeshData&& meshData);

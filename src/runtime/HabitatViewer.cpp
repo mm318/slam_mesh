@@ -22,13 +22,13 @@
 #include "Config.hpp"
 #include "Pipeline.hpp"
 #include "StartupProgress.hpp"
+#include "SceneMotion.hpp"
 #include "esp/core/Esp.h"
 #include "esp/core/Logging.h"
 #include "esp/gfx/LightSetup.h"
 #include "esp/gfx/RenderTarget.h"
 #include "esp/metadata/MetadataMediator.h"
 #include "esp/metadata/attributes/PbrShaderAttributes.h"
-#include "esp/nav/PathFinder.h"
 #include "esp/scene/SceneNode.h"
 #include "esp/sensor/CameraSensor.h"
 #include "esp/sensor/VisualSensor.h"
@@ -342,7 +342,10 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
     esp::sim::SimulatorConfiguration config;
     config.activeSceneName = shared_params_.resolveHabitatScenePath();
     config.sceneDatasetConfigFile = "default";
-    config.enablePhysics = false;
+    config.enablePhysics = true;
+    config.physicsConfigFile =
+        (std::filesystem::path(shared_params_.root_) / "data/default.physics_config.json")
+            .string();
     config.frustumCulling = true;
     config.requiresTextures = true;
     config.overrideSceneLightDefaults = true;
@@ -352,6 +355,10 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
     metadata->setSimulatorConfiguration(config);
     configurePbrOutput(metadata.get());
     simulator_ = esp::sim::Simulator::create_unique(config, metadata);
+    if (simulator_->getPhysicsSimulationLibrary() !=
+        esp::physics::PhysicsManager::PhysicsSimulationLibrary::Bullet)
+      throw std::runtime_error(
+          "Bullet collision support is required for floor/ceiling limits");
     installSceneLighting();
     active_scene_graph_ = &simulator_->getActiveSceneGraph();
     agent_body_node_ = &active_scene_graph_->getRootNode().createChild();
@@ -437,7 +444,8 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
                 << ", " << body_position_.y() << ", " << body_position_.z()
                 << "]";
     } else {
-      initializeBodyPositionFromNavmesh();
+      throw std::runtime_error(
+          "simulator.initial_position_m must specify a scene-space startup position");
     }
 
     if (shared_params_.initial_yaw_deg_) {
@@ -452,54 +460,11 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
               << "], yaw_deg=" << yaw_deg_ << ", pitch_deg=" << pitch_deg_;
   }
 
-  void initializeBodyPositionFromNavmesh() {
-    if (!simulator_) {
-      return;
-    }
-    const auto pathfinder = simulator_->getPathFinder();
-    if (!pathfinder || !pathfinder->isLoaded()) {
-      LOG(WARNING) << "No Habitat navmesh loaded for scene "
-                   << shared_params_.resolveHabitatScenePath()
-                   << ". Keeping startup body position at the origin.";
-      return;
-    }
-
-    int best_island = esp::ID_UNDEFINED;
-    float best_island_radius = -1.0f;
-    for (int island_index = 0; island_index < pathfinder->numIslands();
-         ++island_index) {
-      const float island_radius = pathfinder->islandRadius(island_index);
-      if (island_radius > best_island_radius) {
-        best_island_radius = island_radius;
-        best_island = island_index;
-      }
-    }
-
-    pathfinder->seed(7u);
-    const Mn::Vector3 sample =
-        pathfinder->getRandomNavigablePoint(64, best_island);
-    if (!isFiniteVector(sample) || !pathfinder->isNavigable(sample)) {
-      LOG(WARNING) << "Could not sample a valid Habitat startup point from the "
-                      "navmesh. Keeping startup body position at the origin.";
-      return;
-    }
-
-    body_position_ = sample;
-    LOG(INFO) << "Sampled Habitat startup body position from navmesh island "
-              << best_island << " (radius " << best_island_radius << ").";
-  }
-
   double deriveStartupYawDeg(const Mn::Vector3& position) const {
     if (!simulator_) {
       return 0.0;
     }
-    const auto pathfinder = simulator_->getPathFinder();
-    if (!pathfinder || !pathfinder->isLoaded()) {
-      return 0.0;
-    }
-
-    const auto bounds = pathfinder->bounds();
-    Mn::Vector3 look_target = (bounds.first + bounds.second) * 0.5f;
+    Mn::Vector3 look_target = simulator_->getSceneAabb().center();
     look_target.y() = position.y();
     const Mn::Vector3 forward = look_target - position;
     if (!isFiniteVector(forward) || forward.dot() < 1.0e-6f) {
@@ -536,18 +501,6 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
     }
   }
 
-  Mn::Vector3 filterBodyTranslation(const Mn::Vector3& start,
-                                    const Mn::Vector3& desired_end) const {
-    if (!simulator_) {
-      return desired_end;
-    }
-    const auto pathfinder = simulator_->getPathFinder();
-    if (!pathfinder || !pathfinder->isLoaded()) {
-      return desired_end;
-    }
-    return pathfinder->tryStep(start, desired_end);
-  }
-
   void applyInteractiveMotion(const double dt_sec) {
     const float move_step =
         static_cast<float>(shared_params_.move_speed_mps_ * dt_sec);
@@ -560,35 +513,29 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
         yaw_rotation.transformVector(Mn::Vector3{0.0f, 0.0f, -1.0f});
     const Mn::Vector3 right =
         yaw_rotation.transformVector(Mn::Vector3{1.0f, 0.0f, 0.0f});
-    bool moved_horizontally = false;
-    Mn::Vector3 desired_body_position = body_position_;
-
-    if (isKeyPressed(Key::W)) {
-      desired_body_position += forward * move_step;
-      moved_horizontally = true;
-    }
-    if (isKeyPressed(Key::S)) {
-      desired_body_position -= forward * move_step;
-      moved_horizontally = true;
-    }
-    if (isKeyPressed(Key::A)) {
-      desired_body_position -= right * move_step;
-      moved_horizontally = true;
-    }
-    if (isKeyPressed(Key::D)) {
-      desired_body_position += right * move_step;
-      moved_horizontally = true;
-    }
-    if (moved_horizontally) {
-      body_position_ =
-          filterBodyTranslation(body_position_, desired_body_position);
-    }
-    if (isKeyPressed(Key::X)) {
-      body_position_.y() += move_step;
-    }
-    if (isKeyPressed(Key::Z)) {
-      body_position_.y() -= move_step;
-    }
+    Mn::Vector3 movement =
+        forward * float(int(isKeyPressed(Key::W)) - int(isKeyPressed(Key::S))) +
+        right * float(int(isKeyPressed(Key::D)) - int(isKeyPressed(Key::A))) +
+        Mn::Vector3{0.0f,
+                    float(int(isKeyPressed(Key::X)) - int(isKeyPressed(Key::Z))),
+                    0.0f};
+    if (movement.dot() > 1.0f) movement = movement.normalized();
+    const auto camera_center =
+        body_position_ +
+        Mn::Vector3{0.0f, float(shared_params_.sensor_height_m_), 0.0f};
+    // A sphere enclosing both cameras keeps the near plane clear at any yaw.
+    const float radius = float(shared_params_.near_plane_m_ +
+                               config_.camera.baseline / 2 + 0.05);
+    body_position_ += limitSceneMotion(
+        camera_center, movement * move_step, radius,
+        [this](const Mn::Vector3& origin, const Mn::Vector3& direction,
+               float distance, float sphere_radius) -> std::optional<SceneMotionHit> {
+          const auto hits = simulator_->castSphere(
+              esp::geo::Ray{origin, direction}, sphere_radius, distance);
+          if (!hits.hasHits()) return std::nullopt;
+          const auto& hit = hits.hits.front();
+          return SceneMotionHit{float(hit.rayDistance), hit.normal};
+        });
     if (isKeyPressed(Key::Left)) {
       yaw_deg_ += look_step_deg;
     }

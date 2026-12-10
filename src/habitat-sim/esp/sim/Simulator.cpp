@@ -24,7 +24,6 @@
 #include "esp/gfx/replay/ReplayManager.h"
 #include "esp/metadata/MetadataMediator.h"
 #include "esp/metadata/attributes/AbstractAttributes.h"
-#include "esp/nav/PathFinder.h"
 #include "esp/physics/PhysicsManager.h"
 #include "esp/physics/bullet/BulletCollisionHelper.h"
 #include "esp/physics/objectManagers/ArticulatedObjectManager.h"
@@ -63,9 +62,6 @@ Simulator::~Simulator() {
 void Simulator::close(const bool destroy) {
   getRenderGLContext();
 
-  pathfinder_ = nullptr;
-  navMeshVisPrimID_ = esp::ID_UNDEFINED;
-  navMeshVisNode_ = nullptr;
 
   physicsManager_ = nullptr;
   curSceneInstanceAttributes_ = nullptr;
@@ -137,13 +133,6 @@ void Simulator::reconfigure(const SimulatorConfiguration& cfg) {
     sceneManager_ = scene::SceneManager::create_unique();
   }
 
-  // This is a check to make sure that pathfinder_ is not null after
-  // a reconfigure. We check to see if it's null so that an existing
-  // one isn't overwritten.
-  if (!pathfinder_) {
-    pathfinder_ = nav::PathFinder::create();
-  }
-
   // if configuration is unchanged, just reset and return
   if (cfg == config_) {
     reset();
@@ -209,20 +198,6 @@ void Simulator::reconfigure(const SimulatorConfiguration& cfg) {
               << (success ? "true" : "false")
               << "for active scene name :" << config_.activeSceneName
               << (config_.createRenderer ? " with" : " without") << "renderer.";
-
-  // Handle the NavMesh configuration
-  if (config_.navMeshSettings != nullptr &&
-      Cr::Utility::String::lowercase(
-          Cr::Containers::StringView{config_.activeSceneName}) != "none") {
-    // If the NavMesh is unloaded or does not match the requested configuration
-    // then recompute it.
-    if (!pathfinder_->isLoaded() ||
-        (pathfinder_->getNavMeshSettings() != *config_.navMeshSettings)) {
-      ESP_DEBUG() << "NavMesh recompute was necessary.";
-      recomputeNavMesh(*pathfinder_, *config_.navMeshSettings);
-    }
-  }
-
 }  // Simulator::reconfigure
 
 bool Simulator::createSceneInstance(const std::string& activeSceneName) {
@@ -246,35 +221,6 @@ bool Simulator::createSceneInstance(const std::string& activeSceneName) {
           "instance :{} failed due to scene instance not being found. Aborting",
           activeSceneName));
 
-  // 2. Load navmesh specified in current Scene Instance Attributes.
-
-  const std::string& navmeshFileHandle =
-      curSceneInstanceAttributes_->getNavmeshHandle();
-  // create pathfinder and load navmesh if available
-  pathfinder_ = nav::PathFinder::create();
-  if (navmeshFileHandle.empty()) {
-    ESP_DEBUG() << "No navmesh file handle provided in scene instance.";
-
-  } else {
-    const std::string& navmeshFileLoc =
-        metadataMediator_->getNavmeshPathByHandle(navmeshFileHandle);
-    // Get name of navmesh and use to create pathfinder and load navmesh
-    if (navmeshFileLoc.empty()) {
-      ESP_DEBUG() << "No navmesh file location provided in scene dataset that "
-                     "maps to handle :"
-                  << navmeshFileHandle;
-    } else if (Cr::Utility::Path::exists(navmeshFileLoc)) {
-      ESP_DEBUG() << "Loading navmesh from" << navmeshFileLoc;
-      bool pfSuccess = pathfinder_->loadNavMesh(navmeshFileLoc);
-      ESP_DEBUG() << (pfSuccess ? "Navmesh Loaded." : "Navmesh load error.");
-    } else {
-      ESP_WARNING(Mn::Debug::Flag::NoSpace)
-          << "Requested navmesh file not found, checked at filename : '"
-          << navmeshFileLoc << "'";
-    }
-  }
-  // Calling to seeding needs to be done after the pathfinder creation but
-  // before anything else.
   seed(config_.randomSeed);
 
   // This code deletes the instances in the previously loaded scene from
@@ -564,10 +510,6 @@ bool Simulator::instanceStageForSceneAttributes(
   ESP_DEBUG() << "Successfully loaded stage named :"
               << stageAttributes->getHandle();
 
-  // refresh the NavMesh visualization if necessary after loading a new
-  // SceneGraph
-  resetNavMeshVisIfActive();
-
   // set activeSemanticSceneID_ values and push onto sceneID vector if
   // appropriate - tempIDs[1] will either be old activeSemanticSceneID_ (if
   // no semantic mesh was requested in loadStage); ID_UNDEFINED if desired
@@ -701,7 +643,6 @@ Simulator::buildCurrentStateSceneAttributes() const {
 
 void Simulator::seed(uint32_t newSeed) {
   random_->seed(newSeed);
-  pathfinder_->seed(newSeed);
 }
 const std::shared_ptr<metadata::managers::AOAttributesManager>&
 Simulator::getAOAttributesManager() const {
@@ -829,24 +770,6 @@ double Simulator::getPhysicsTimeStep() {
   return -1;
 }
 
-bool Simulator::recomputeNavMesh(nav::PathFinder& pathfinder,
-                                 const nav::NavMeshSettings& navMeshSettings) {
-  assets::MeshData::ptr joinedMesh =
-      getJoinedMesh(navMeshSettings.includeStaticObjects);
-
-  if (!pathfinder.build(navMeshSettings, *joinedMesh)) {
-    ESP_ERROR() << "Failed to build navmesh";
-    return false;
-  }
-
-  if (&pathfinder == pathfinder_.get()) {
-    resetNavMeshVisIfActive();
-  }
-
-  ESP_DEBUG() << "reconstruct navmesh successful";
-  return true;
-}
-
 assets::MeshData::ptr Simulator::getJoinedMesh(
     const bool includeStaticObjects) {
   assets::MeshData::ptr joinedMesh = assets::MeshData::create();
@@ -935,8 +858,7 @@ assets::MeshData::ptr Simulator::getJoinedMesh(
     }
   }
   ESP_CHECK(joinedMesh->vbo.size() > 0,
-            "::recomputeNavMesh: "
-            "Unable to compute a navmesh upon a non-existent mesh - "
+            "Unable to join collision geometry: "
             "the underlying joined collision mesh has no vertices. This is "
             "probably due to the current scene being NONE. Aborting");
 
@@ -953,39 +875,6 @@ assets::MeshData::ptr Simulator::getJoinedSemanticMesh(
   }
 
   return joinedSemanticMesh;
-}
-
-bool Simulator::setNavMeshVisualization(bool visualize) {
-  getRenderGLContext();
-
-  // clean-up the NavMesh visualization if necessary
-  if (!visualize && navMeshVisNode_ != nullptr) {
-    delete navMeshVisNode_;
-    navMeshVisNode_ = nullptr;
-    if (navMeshVisPrimID_ != ID_UNDEFINED)
-      resourceManager_->removePrimitiveMesh(navMeshVisPrimID_);
-    navMeshVisPrimID_ = ID_UNDEFINED;
-  }
-
-  // Create new visualization asset and SceneNode
-  if (visualize && pathfinder_ != nullptr && navMeshVisNode_ == nullptr &&
-      pathfinder_->isLoaded()) {
-    auto& sceneGraph = sceneManager_->getSceneGraph(activeSceneID_);
-    auto& rootNode = sceneGraph.getRootNode();
-    auto& drawables = sceneGraph.getDrawables();
-    navMeshVisNode_ = &rootNode.createChild();
-    navMeshVisPrimID_ = resourceManager_->loadNavMeshVisualization(
-        *pathfinder_, navMeshVisNode_, &drawables);
-    if (navMeshVisPrimID_ == ID_UNDEFINED) {
-      ESP_ERROR() << "Failed to load navmesh visualization.";
-      delete navMeshVisNode_;
-    }
-  }
-  return isNavMeshVisualizationActive();
-}
-
-bool Simulator::isNavMeshVisualizationActive() {
-  return (navMeshVisNode_ != nullptr && navMeshVisPrimID_ != ID_UNDEFINED);
 }
 
 void Simulator::setMetadataMediator(
@@ -1053,9 +942,6 @@ esp::sensor::Sensor& Simulator::addSensorToObject(
   return newSensor;
 }
 
-void Simulator::setPathFinder(nav::PathFinder::ptr pathfinder) {
-  pathfinder_ = std::move(pathfinder);
-}
 gfx::RenderTarget* Simulator::getRenderTarget(const std::string& sensorUuid) {
   // TODO: This should be a global map lookup instead of a tree search
   auto allSensors = getActiveSceneGraph().getRootNode().getSubtreeSensors();

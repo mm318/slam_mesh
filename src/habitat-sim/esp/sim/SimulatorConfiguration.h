@@ -9,7 +9,6 @@
 
 #include "esp/core/Esp.h"
 #include "esp/gfx/configure.h"
-#include "esp/nav/PathFinder.h"
 #include "esp/physics/configure.h"
 
 namespace Cr = Corrade;
@@ -28,13 +27,11 @@ struct SimulatorConfiguration {
   int defaultAgentId = 0;
   //! The system GPU device to use for rendering.
   int gpuDeviceId = 0;
-  //! The Simulator and Pathfinder random seed. Set during scene initialization.
+  //! Simulator random seed, set during scene initialization.
   unsigned int randomSeed = 0;
   //! Optimization for non-visual simulation. If false, no renderer will be
   //! created and no materials or textures loaded.
   bool createRenderer = true;
-  //! Whether or not the agent can slide on NavMesh collisions.
-  bool allowSliding = true;
   //! Enable or disable the frustum culling optimisation
   bool frustumCulling = true;
   /**
@@ -94,14 +91,6 @@ struct SimulatorConfiguration {
    * them.
    */
   bool useSemanticTexturesIfFound = true;
-
-  /**
-   * @brief Optionally provide a pre-configured NavMeshSettings. If provided,
-   * the NavMesh will be recomputed with the provided settings if A. no NavMesh
-   * was loaded, or B. the loaded NavMesh's settings differ from the configured
-   * settings. If not provided, no NavMesh recompute will be done automatically.
-   */
-  nav::NavMeshSettings::ptr navMeshSettings = nullptr;
 
   /**
    * @brief Enable HBAO visual effect that adds soft shadows to corners and

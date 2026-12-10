@@ -69,4 +69,12 @@ if(BUILD_TESTING)
   add_test(NAME pipeline_checks COMMAND pipeline_checks)
   add_executable(depth_probe DepthProbe.cpp)
   target_link_libraries(depth_probe PRIVATE stereo_mesh_core)
+  add_executable(scene_motion_checks ../../tests/scene_motion_checks.cpp)
+  target_include_directories(scene_motion_checks PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" ${HABITAT_SIM_INCLUDE_DIRS})
+  target_link_libraries(scene_motion_checks PRIVATE
+    "${HABITAT_SIM_LIB_DIR}/libBulletCollision.a"
+    "${HABITAT_SIM_LIB_DIR}/libLinearMath.a"
+    "${HABITAT_SIM_LIB_DIR}/libMagnum.a"
+    "${HABITAT_SIM_LIB_DIR}/libCorradeUtility.a")
+  add_test(NAME scene_motion_checks COMMAND scene_motion_checks)
 endif()

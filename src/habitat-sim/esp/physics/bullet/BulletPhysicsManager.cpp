@@ -6,6 +6,7 @@
 //#include "BulletCollision/Gimpact/btGImpactShape.h"
 
 #include "BulletPhysicsManager.h"
+#include "SphereSweep.h"
 
 #include <algorithm>
 #include <utility>
@@ -491,6 +492,26 @@ void BulletPhysicsManager::debugDraw(const Magnum::Matrix4& projTrans) const {
     debugDrawer_->setTransformationProjectionMatrix(projTrans);
     bWorld_->debugDrawWorld();
   }
+}
+
+RaycastResults BulletPhysicsManager::castSphere(const esp::geo::Ray& ray,
+                                                double radius,
+                                                double maxDistance) {
+  RaycastResults results;
+  results.ray = ray;
+  if (radius <= 0 || maxDistance <= 0 || ray.direction.dot() == 0) return results;
+  const auto hit = sweepCollisionSphere(
+      *bWorld_, btVector3(ray.origin),
+      btVector3(ray.origin + ray.direction * float(maxDistance)), btScalar(radius));
+  if (hit) {
+    RayHitInfo info;
+    info.objectId = RIGID_STAGE_ID;
+    info.point = Magnum::Vector3{hit->point};
+    info.normal = Magnum::Vector3{hit->normal};
+    info.rayDistance = hit->fraction * maxDistance;
+    results.hits.push_back(info);
+  }
+  return results;
 }
 
 RaycastResults BulletPhysicsManager::castRay(const esp::geo::Ray& ray,

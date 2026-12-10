@@ -323,7 +323,7 @@ class BulletArticulatedObject : public ArticulatedObject {
    *
    * Dynamic state is integrated by physics simulator.
    * Kinematic state is manually set by user.
-   * Static state should not be changed. Object can be added to NavMesh.
+   * Static state should not be changed.
    *
    * @param mt The desired @ref MotionType.
    */

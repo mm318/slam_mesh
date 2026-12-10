@@ -208,51 +208,6 @@ void SceneDatasetAttributes::setSemanticAttrSSDFilenames(
 
 }  // SceneDatasetAttributes::setSemanticAttrSSDFilenames
 
-std::pair<std::string, std::string> SceneDatasetAttributes::addNewValToMap(
-    const std::string& key,
-    const std::string& path,
-    bool overwrite,
-    std::map<std::string, std::string>& map,
-    const std::string& descString) {
-  // see if key is in map - if so, this means key is pointing to a
-  // different value if not overwrite, modify key and add, returning entry.
-  std::string newKey(key);
-  auto mapSearch = map.find(newKey);
-  if (mapSearch != map.end()) {
-    // found key, mapsearch points to existing entry.
-    // check if existing entry is desired entry
-    if (mapSearch->second == path) {
-      // appropriate entry found, return pair
-      return *mapSearch;
-    } else {
-      // key found, points to a different entry
-      if (!overwrite) {
-        // modify existing key to be legal value
-        int iter = 0;
-        std::stringstream ss("");
-        do {
-          ss.str("");
-          ss << key << "_" << iter++;
-          newKey = ss.str();
-        } while (map.count(newKey) > 0);
-        ESP_WARNING(Mn::Debug::Flag::NoSpace)
-            << descString << " : Provided key '" << key
-            << "' already references a different value in map. Modifying key "
-               "to be '"
-            << newKey
-            << "'. Set overwrite to true to overwrite existing entries.";
-      } else {  // overwrite entry
-        ESP_WARNING(Mn::Debug::Flag::NoSpace)
-            << descString << " : Overwriting existing map entry "
-            << map.at(newKey) << " at key '" << newKey << "' with value'"
-            << path << "'.";
-      }  // overwrite or not
-    }    // found entry is desired or not
-  }      // key is found
-  map[newKey] = path;
-  return *(map.find(newKey));
-}  // SceneDatasetAttributes::addNewValToMap
-
 esp::gfx::LightSetup SceneDatasetAttributes::getNamedLightSetup(
     const std::string& lightSetupName) {
   auto lightLayoutAttrName = getLightSetupFullHandle(lightSetupName);
@@ -318,17 +273,6 @@ std::string concatStrings(const std::string& header,
   return res;
 }
 
-std::string concatStrings(const std::string& header,
-                          const std::map<std::string, std::string>& map) {
-  std::string res =
-      Cr::Utility::formatString("\n{} : {} available.\n", header, map.size());
-  for (const auto& item : map) {
-    Cr::Utility::formatInto(res, res.size(), "{}, {}\n", item.first,
-                            item.second);
-  }
-  return res;
-}
-
 }  // namespace
 
 std::string SceneDatasetAttributes::getObjectInfoInternal() const {
@@ -368,9 +312,6 @@ std::string SceneDatasetAttributes::getObjectInfoInternal() const {
       concatStrings("Primitives Templates",
                     assetAttributesManager_->getObjectInfoStrings()));
 
-  // navmesh
-  Cr::Utility::formatInto(res, res.size(), "{}",
-                          concatStrings("Navmeshes", navmeshMap_));
   // SSD entries
   Cr::Utility::formatInto(
       res, res.size(), "{}",
@@ -383,18 +324,18 @@ std::string SceneDatasetAttributes::getObjectInfoInternal() const {
 std::string SceneDatasetAttributes::getDatasetSummaryHeader() {
   return "Dataset Name,Scene Instance Templates,Stage Templates,Object "
          "Templates,Articulated Object Paths,Lighting Templates,Primitive "
-         "Templates,Navmesh Entries,Semantic Scene Descriptor Templates,";
+         "Templates,Semantic Scene Descriptor Templates,";
 }
 
 std::string SceneDatasetAttributes::getDatasetSummary() const {
   return Cr::Utility::formatString(
-      "{},{},{},{},{},{},{},{},{},", getSimplifiedHandle(),
+      "{},{},{},{},{},{},{},{},", getSimplifiedHandle(),
       sceneInstanceAttributesManager_->getNumObjects(),
       stageAttributesManager_->getNumObjects(),
       objectAttributesManager_->getNumObjects(),
       artObjAttributesManager_->getNumObjects(),
       lightLayoutAttributesManager_->getNumObjects(),
-      assetAttributesManager_->getNumObjects(), navmeshMap_.size(),
+      assetAttributesManager_->getNumObjects(),
       semanticAttributesManager_->getNumObjects());
 }  // namespace attributes
 

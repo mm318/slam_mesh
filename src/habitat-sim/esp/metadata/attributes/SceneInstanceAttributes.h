@@ -591,19 +591,6 @@ class SceneInstanceAttributes : public AbstractAttributes {
   }
 
   /**
-   * @brief Set the name of the navmesh for the scene
-   */
-  void setNavmeshHandle(const std::string& navmeshHandle) {
-    set("navmesh_instance", navmeshHandle);
-  }
-  /**
-   * @brief Get the name of the navmesh for the scene
-   */
-  std::string getNavmeshHandle() const {
-    return get<std::string>("navmesh_instance");
-  }
-
-  /**
    * @brief Set the name of the semantic scene descriptor
    */
   void setSemanticSceneHandle(const std::string& semanticSceneDesc) {
