@@ -73,9 +73,11 @@ constexpr const char* kInsetRightTextureName =
 constexpr unsigned int kInsetWidthPixels = 397u;
 constexpr unsigned int kInsetHeightPixels = 256u;
 constexpr bool kUseMainViewTexture = true;
+
 #ifndef SLAM_MESH_OGRE_PLUGIN_DIR
 #define SLAM_MESH_OGRE_PLUGIN_DIR "/usr/lib/x86_64-linux-gnu/OGRE"
 #endif
+
 constexpr const char* kOgrePluginDir = SLAM_MESH_OGRE_PLUGIN_DIR;
 
 Ogre::ColourValue colourFromBytes(const uint8_t r, const uint8_t g,
@@ -865,6 +867,7 @@ void OgreViewer::createMaterials() {
   Ogre::Pass* inset_pass = inset_material->getTechnique(0)->getPass(0);
   inset_pass->setDepthCheckEnabled(false);
   inset_pass->setDepthWriteEnabled(false);
+
   Ogre::MaterialPtr inset_right_material =
       getOrCreateMaterial(kInsetRightMaterial);
   Ogre::Pass* inset_right_pass =
@@ -879,6 +882,7 @@ void OgreViewer::createMaterials() {
   disableMaterialDepth(kAxisXMaterial);
   disableMaterialDepth(kAxisYMaterial);
   disableMaterialDepth(kAxisZMaterial);
+
   enableMaterialVertexColours(kFrustumMaterial);
   enableMaterialVertexColours(kOriginMaterial);
   enableMaterialVertexColours(kGroundPlaneMaterial);
@@ -1026,6 +1030,7 @@ void OgreViewer::handleViewerInput() {
         }
         break;
       }
+
       case ButtonRelease: {
         if (event.xbutton.button == mouse_drag_button_) {
           mouse_dragging_ = false;
@@ -1033,6 +1038,7 @@ void OgreViewer::handleViewerInput() {
         }
         break;
       }
+
       case MotionNotify: {
         if (!mouse_dragging_) {
           break;
@@ -1052,6 +1058,7 @@ void OgreViewer::handleViewerInput() {
         camera_changed = true;
         break;
       }
+
       case KeyPress: {
         const KeySym key = XLookupKeysym(&event.xkey, 0);
         switch (key) {
@@ -1108,6 +1115,7 @@ void OgreViewer::handleViewerInput() {
         }
         break;
       }
+
       case ConfigureNotify: {
         if (render_window_) {
           const unsigned int width =
@@ -1158,6 +1166,7 @@ void OgreViewer::updateMesh(const RenderData& render_data) {
   mesh_wire_object_->clear();
   overlay_mesh_object_->clear();
   overlay_mesh_wire_object_->clear();
+
   const cv::Mat& vertices = render_data.mesh_vertices_;
   const cv::Mat& polygons = render_data.mesh_polygons_;
   const bool use_texture = kUseMainViewTexture &&
@@ -1234,6 +1243,7 @@ void OgreViewer::updateCameraFrustum(const RenderData& render_data) {
 
   frustum_object_->clear();
   if (!render_data.camera_pose_valid_) return;
+
   const cv::Affine3d& pose = render_data.camera_pose_;
   const cv::Vec3d origin = poseTranslation(pose);
   const double depth = 1.0;
@@ -1258,6 +1268,7 @@ void OgreViewer::updateCameraFrustum(const RenderData& render_data) {
                toOgre(corners[(i + 1) % 4]), frustum_colour);
   }
   frustum_object_->end();
+
   frustum_object_->begin(kFrustumMaterial,
                          Ogre::RenderOperation::OT_POINT_LIST);
   frustum_object_->position(toOgre(origin));
@@ -1271,12 +1282,14 @@ void OgreViewer::updateCameraFrustum(const RenderData& render_data) {
       toOgre(transformPoint(pose, cv::Vec3d(kCameraAxisLength, 0.0, 0.0))),
       x_colour);
   frustum_object_->end();
+
   frustum_object_->begin(kAxisYMaterial, Ogre::RenderOperation::OT_LINE_LIST);
   appendLine(
       frustum_object_, toOgre(origin),
       toOgre(transformPoint(pose, cv::Vec3d(0.0, kCameraAxisLength, 0.0))),
       y_colour);
   frustum_object_->end();
+
   frustum_object_->begin(kAxisZMaterial, Ogre::RenderOperation::OT_LINE_LIST);
   appendLine(
       frustum_object_, toOgre(origin),
@@ -1287,6 +1300,7 @@ void OgreViewer::updateCameraFrustum(const RenderData& render_data) {
 
 void OgreViewer::updateTrackingStatus(const RenderData& render_data) {
   if (displayed_tracking_status_ == render_data.tracking_status_) return;
+
   displayed_tracking_status_ = render_data.tracking_status_;
   std::string title = "Stereo Mesh Viewer - ";
   switch (render_data.tracking_status_) {
@@ -1303,6 +1317,7 @@ void OgreViewer::updateTrackingStatus(const RenderData& render_data) {
       title += "Ground-truth pose";
       break;
   }
+
 #ifdef SLAM_MESH_HAVE_X11
   if (x_display_ && x_window_) {
     auto* display = static_cast<::Display*>(x_display_);
@@ -1347,6 +1362,7 @@ void OgreViewer::updateCameraInset(const RenderData& render_data) {
   if (!inset_scene_manager_ || !inset_camera_) {
     return;
   }
+
   updateInsetQuad(inset_scene_manager_right_, render_data.camera_image_right_,
                   kInsetRightMaterial, kInsetRightTextureName,
                   &inset_texture_cache_right_, &inset_object_right_);
@@ -1369,18 +1385,22 @@ void OgreViewer::createStaticScene() {
   const Ogre::ColourValue origin_colour = colourFromBytes(30, 30, 30);
   const Ogre::ColourValue grid_colour = colourFromBytes(180, 180, 180);
   const Ogre::ColourValue ground_colour = colourFromBytes(214, 214, 214, 115);
+
   axes_object_->begin(kAxisXMaterial, Ogre::RenderOperation::OT_LINE_LIST);
   appendLine(axes_object_, Ogre::Vector3::ZERO,
              Ogre::Vector3(kAxisLength, 0.0f, 0.0f), x_colour);
   axes_object_->end();
+
   axes_object_->begin(kAxisYMaterial, Ogre::RenderOperation::OT_LINE_LIST);
   appendLine(axes_object_, Ogre::Vector3::ZERO,
              Ogre::Vector3(0.0f, kAxisLength, 0.0f), y_colour);
   axes_object_->end();
+
   axes_object_->begin(kAxisZMaterial, Ogre::RenderOperation::OT_LINE_LIST);
   appendLine(axes_object_, Ogre::Vector3::ZERO,
              Ogre::Vector3(0.0f, 0.0f, kAxisLength), z_colour);
   axes_object_->end();
+
   axes_object_->begin(kOriginMaterial, Ogre::RenderOperation::OT_LINE_LIST);
   constexpr float kOriginMarkerSize = 0.25f;
   const Ogre::Vector3 origin_corners[8] = {
@@ -1400,6 +1420,7 @@ void OgreViewer::createStaticScene() {
                origin_colour);
   }
   axes_object_->end();
+
   axes_object_->begin(kOriginMaterial, Ogre::RenderOperation::OT_POINT_LIST);
   axes_object_->position(Ogre::Vector3::ZERO);
   axes_object_->colour(origin_colour);

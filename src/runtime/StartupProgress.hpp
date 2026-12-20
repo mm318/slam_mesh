@@ -12,6 +12,7 @@
 #include <utility>
 
 namespace slam_mesh {
+
 // Report blocking startup work even while the GUI event loop cannot run.
 class StartupProgress {
  public:
@@ -57,4 +58,5 @@ class StartupProgress {
   bool done_ = false;
   std::thread worker_;
 };
+
 }  // namespace slam_mesh

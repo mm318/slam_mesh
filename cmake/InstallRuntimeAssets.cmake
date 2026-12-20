@@ -22,6 +22,7 @@ set(installed_shared_params
 
 function(run_checked)
   execute_process(COMMAND ${ARGV} RESULT_VARIABLE command_result)
+
   if(NOT command_result EQUAL 0)
     message(FATAL_ERROR "Command failed with exit code ${command_result}: ${ARGV}")
   endif()
@@ -38,9 +39,11 @@ run_checked(
 message(STATUS "Installing Habitat runtime assets to ${habitat_install_root}")
 run_checked("${CMAKE_COMMAND}" -E make_directory "${habitat_install_root}")
 run_checked("${CMAKE_COMMAND}" -E make_directory "${habitat_install_root}/data")
+
 file(REMOVE_RECURSE "${habitat_install_root}/data/pbr")
 file(REMOVE "${habitat_install_root}/data/default.pbr_config.json")
 file(REMOVE "${habitat_install_root}/data/default.physics_config.json")
+
 run_checked(
   "${CMAKE_COMMAND}" -E copy
   "${habitat_data_source_dir}/default.pbr_config.json"
@@ -53,6 +56,7 @@ run_checked(
   "${CMAKE_COMMAND}" -E copy_directory
   "${habitat_data_source_dir}/pbr"
   "${habitat_install_root}/data/pbr")
+
 if(EXISTS "${habitat_scene_source_dir}")
   file(REMOVE_RECURSE "${habitat_scene_install_dir}")
   run_checked(
@@ -100,9 +104,10 @@ endif()
 
 # Models remain separate from source control and are copied only when prepared.
 get_filename_component(project_root "${RUNTIME_PARAMS_DIR}/../.." ABSOLUTE)
+
 if(EXISTS "${project_root}/models")
   file(MAKE_DIRECTORY "${INSTALL_PREFIX}/models")
-  file(GLOB model_artifacts "${project_root}/models/*.onnx" "${project_root}/models/*.onnx.data" "${project_root}/models/*.fbow" "${project_root}/models/*LICENSE*")
+  file(GLOB model_artifacts "${project_root}/models/*.onnx" "${project_root}/models/*.onnx.data" "${project_root}/models/*LICENSE*")
   foreach(artifact IN LISTS model_artifacts)
     file(COPY "${artifact}" DESTINATION "${INSTALL_PREFIX}/models")
   endforeach()

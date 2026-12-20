@@ -1,4 +1,4 @@
-# Single source of truth for capture, neural depth, and Stella calibration.
+# Single source of truth for capture, neural depth, and Basalt calibration.
 camera:
   width: 640
   height: 480
@@ -10,14 +10,27 @@ camera:
   rate_hz: 20.0
   z_min_m: 0.25
   z_max_m: 10.0
-pose_source: stella
+pose_source: basalt
 depth_source: neural
 provider: migraphx
 migraphx_fp16_enable: false
 model: ../../models/fast_foundationstereo.onnx
-vocabulary: ../../models/orb_vocab.fbow
 cache_dir: ../../build/migraphx-cache
 output_mesh: ../../build/scene.ply
+worker_threads: 4
+vio:
+  imu_rate_hz: 200
+  gyro_noise_std: 0.000282
+  accel_noise_std: 0.016
+  gyro_bias_std: 0.0001
+  accel_bias_std: 0.001
+  feature_grid_size: 40
+  min_stereo_tracks: 12
+  max_states: 3
+  max_keyframes: 7
+  max_velocity_mps: 15
+  max_accel_bias: 2
+  max_gyro_bias: 0.5
 mapping:
   voxel_size_m: 0.04
   sdf_trunc_m: 0.12
@@ -25,6 +38,9 @@ mapping:
   space_carving: false
   pixel_stride: 3
   mesh_every: 5
+  min_translation_m: 0.01
+  min_rotation_deg: 0.5
+  bootstrap_frames: 5
 simulator:
   habitat_root: ../../assets/habitat-sim
   initial_position_m: [5.61743, -1.60025, 0.780787]

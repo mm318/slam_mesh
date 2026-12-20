@@ -36,7 +36,7 @@ jobs:
             build-essential cmake pkg-config git git-lfs python3 \
             libboost-iostreams-dev libeigen3-dev libtbb-dev \
             libopencv-dev libgflags-dev libgoogle-glog-dev \
-            libyaml-cpp-dev libspdlog-dev libsqlite3-dev libsuitesparse-dev libopenvdb-dev libonnxruntime-dev \
+            libyaml-cpp-dev libfmt-dev nlohmann-json3-dev libopenvdb-dev libonnxruntime-dev \
             python3-onnx python3-numpy python3-opencv \
             libogre-1.12-dev \
             libegl-dev libgl1-mesa-dev libglfw3-dev \
@@ -50,9 +50,6 @@ jobs:
           git lfs install
           bash assets/habitat-sim/tools/download_habitat_test_scenes.sh
           test -f "assets/habitat-sim/${SCENE_REL_PATH}"
-
-      - name: Prepare FBoW vocabulary
-        run: python3 scripts/prepare_models.py --vocabulary
 
       - name: Configure top-level stack
         run: |
@@ -68,7 +65,7 @@ jobs:
           python3 tests/onnx_compat.py
           python3 tests/neural_contract.py build/runtime_ep/depth_probe
 
-      - name: Check Stella with simulator depth
+      - name: Check Basalt with simulator depth
         run: |
           timeout 240s xvfb-run -a ./install/bin/stereoMeshHabitatViewer \
             --logtostderr=1 --depth_source=simulator --visualize=false \

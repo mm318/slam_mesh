@@ -1,8 +1,5 @@
 # Model artifacts
 
-Run `python3 scripts/prepare_models.py --vocabulary` to download the pinned
-FBoW ORB vocabulary. Its license is recorded in `FBoW-LICENSE`.
-
 Export a trusted Fast-FoundationStereo checkpoint with:
 
 ```bash

@@ -1,163 +1,269 @@
-#include <spdlog/spdlog.h>
-
 #include <chrono>
+#include <condition_variable>
 #include <iostream>
+#include <limits>
+#include <mutex>
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
 #include <thread>
 
+#include "BasaltTracker.hpp"
 #include "Pipeline.hpp"
 
 using namespace slam_mesh;
 using namespace std::chrono_literals;
 
 namespace {
-void check(bool condition, const char* message) {
-  if (!condition) throw std::runtime_error(message);
+
+void check(bool value, const char* message) {
+  if (!value) throw std::runtime_error(message);
 }
 
 template <class Predicate>
 void waitFor(Pipeline& pipeline, Predicate ready, const char* message) {
-  const auto deadline = std::chrono::steady_clock::now() + 10s;
+  const auto deadline = std::chrono::steady_clock::now() + 15s;
   while (!ready()) {
-    check(pipeline.error().empty(), pipeline.error().c_str());
+    if (!pipeline.error().empty()) throw std::runtime_error(pipeline.error());
     check(std::chrono::steady_clock::now() < deadline, message);
-    std::this_thread::sleep_for(5ms);
+    std::this_thread::sleep_for(2ms);
   }
 }
 
-struct TemporaryCache {
-  std::filesystem::path path =
-      std::filesystem::temp_directory_path() /
-      ("stereo-tracking-display-" +
-       std::to_string(
-           std::chrono::steady_clock::now().time_since_epoch().count()));
-  ~TemporaryCache() { std::filesystem::remove_all(path); }
+// Render two frontoparallel textured surfaces at different metric depths.
+// Camera motion changes image coordinates and the IMU trajectory together.
+class StereoSource {
+ public:
+  explicit StereoSource(const Camera& camera) : camera_(camera) {
+    texture_ = cv::Mat(camera.height, camera.width, CV_8UC3);
+    cv::RNG random(42);
+    random.fill(texture_, cv::RNG::UNIFORM, 0, 256);
+    cv::GaussianBlur(texture_, texture_, cv::Size(3, 3), 0.7);
+    imu_.sample(0, pose(0));
+  }
+
+  Eigen::Matrix4d pose(double t) const {
+    Eigen::Matrix4d result = Eigen::Matrix4d::Identity();
+    result.block<3, 3>(0, 0) = Eigen::Vector3d(1, -1, -1).asDiagonal();
+    // One smooth, small lateral excursion after a stationary initialization.
+    const double phase = std::clamp((t - 1.5) / 2, 0.0, 1.0);
+    result(0, 3) = 0.15 * (1 - std::cos(2 * M_PI * phase)) / 2;
+    return result;
+  }
+
+  StereoFrame next(bool blank = false, uint8_t marker = 0, bool reset = false) {
+    ++frame_index_;
+    StereoFrame frame;
+    frame.timestamp_ns = frame_index_ * 50000000LL;
+    frame.reset = reset;
+    const double x = pose(frame.timestamp_ns * 1e-9)(0, 3);
+    frame.left = cv::Mat(texture_.size(), texture_.type());
+    frame.right = cv::Mat(texture_.size(), texture_.type());
+    frame.metric_depth = cv::Mat(texture_.size(), CV_32F);
+    for (int half = 0; half < 2; ++half) {
+      const double disparity = half ? 32 : 16;
+      const double depth = camera_.fx * camera_.baseline / disparity;
+      const cv::Rect area(0, half * camera_.height / 2, camera_.width,
+                          camera_.height / 2);
+      for (int right = 0; right < 2; ++right) {
+        cv::Mat affine = (cv::Mat_<double>(2, 3) << 1, 0,
+                          -camera_.fx * x / depth - right * disparity, 0, 1, 0);
+        cv::Mat warped;
+        cv::warpAffine(texture_(area), warped, affine, area.size(),
+                       cv::INTER_LINEAR, cv::BORDER_REFLECT);
+        warped.copyTo((right ? frame.right : frame.left)(area));
+      }
+      frame.metric_depth(area).setTo(depth);
+    }
+
+    if (blank) {
+      frame.left.setTo(cv::Scalar(marker, marker, marker));
+      frame.right.setTo(cv::Scalar(marker, marker, marker));
+    } else {
+      frame.left.at<cv::Vec3b>(0, 0) = cv::Vec3b(marker, marker, marker);
+      frame.right.at<cv::Vec3b>(0, 0) = cv::Vec3b(marker, marker, marker);
+    }
+
+    while (imu_time_ < frame.timestamp_ns + 10000000LL) {
+      imu_time_ += 5000000LL;
+      if (auto sample = imu_.sample(imu_time_, pose(imu_time_ * 1e-9)))
+        frame.imu.push_back(*sample);
+    }
+
+    // Any accidental ground-truth use in the Basalt path must fail this test.
+    frame.ground_truth.setConstant(std::numeric_limits<double>::quiet_NaN());
+    return frame;
+  }
+
+ private:
+  Camera camera_;
+  cv::Mat texture_;
+  SyntheticImu imu_{5000000};
+  int64_t imu_time_ = 0, frame_index_ = 0;
 };
+
 }  // namespace
 
-int main(int argc, char** argv) {
+int main() {
   try {
-    check(argc == 2, "Expected the FBoW vocabulary path");
-    spdlog::set_level(spdlog::level::debug);
-    TemporaryCache cache;
     PipelineConfig config;
-    config.vocabulary = argv[1];
     config.depth_source = "simulator";
-    config.cache_dir = cache.path.string();
     config.pixel_stride = 4;
     config.min_weight = 1;
     config.mesh_every = 1;
-    Pipeline pipeline(config);
 
-    // Two textured surfaces with known, rectified stereo disparities. Blank
-    // images then force real Stella tracking loss, without a GPU or simulator
-    // window.
-    cv::Mat left(config.camera.height, config.camera.width, CV_8UC3);
-    cv::RNG random(42);
-    random.fill(left, cv::RNG::UNIFORM, 0, 256);
-    cv::GaussianBlur(left, left, cv::Size(3, 3), 0.7);
-    cv::Mat right = cv::Mat::zeros(left.size(), left.type());
-    cv::Mat depth(left.size(), CV_32F);
-    for (int half = 0; half < 2; ++half) {
-      const int disparity = half == 0 ? 16 : 32;
-      const int y = half * left.rows / 2;
-      left(cv::Rect(disparity, y, left.cols - disparity, left.rows / 2))
-          .copyTo(right(cv::Rect(0, y, left.cols - disparity, left.rows / 2)));
-      depth.rowRange(y, y + left.rows / 2)
-          .setTo(config.camera.fx * config.camera.baseline / disparity);
+    for (int invalid_case = 0; invalid_case < 4; ++invalid_case) {
+      StereoSource invalid_source(config.camera);
+      auto frame = invalid_source.next();
+      if (invalid_case == 0) std::swap(frame.imu[0], frame.imu[1]);
+      if (invalid_case == 1) frame.imu.erase(frame.imu.begin() + 2);
+      if (invalid_case == 2) frame.imu.back().timestamp_ns = frame.timestamp_ns;
+      if (invalid_case == 3) frame.right = cv::Mat(32, 32, CV_8UC3);
+      BasaltTracker tracker(
+          config, [](VioOutput) {}, [](const std::string&) {});
+      bool rejected = false;
+      try {
+        tracker.submit(std::move(frame));
+      } catch (const std::exception&) {
+        rejected = true;
+      }
+      check(rejected, "Invalid calibration or IMU timing was accepted");
     }
+
+    {
+      tbb::global_control cap(tbb::global_control::max_allowed_parallelism, 4);
+      std::mutex mutex;
+      std::condition_variable changed;
+      std::optional<VioOutput> output;
+      std::string failure;
+      BasaltTracker tracker(
+          config,
+          [&](VioOutput result) {
+            std::lock_guard lock(mutex);
+            output = std::move(result);
+            changed.notify_all();
+          },
+          [&](const std::string& message) {
+            std::lock_guard lock(mutex);
+            failure = message;
+            changed.notify_all();
+          });
+      StereoSource source(config.camera);
+      for (int i = 0; i < 40; ++i) {
+        auto frame = source.next();
+        const auto timestamp = frame.timestamp_ns;
+        tracker.submit(std::move(frame));
+        std::unique_lock lock(mutex);
+        check(changed.wait_for(lock, 15s,
+                               [&] {
+                                 return !failure.empty() ||
+                                        (output && output->frame.timestamp_ns ==
+                                                       timestamp);
+                               }),
+              "Basalt output did not match its RGB capture timestamp");
+        check(failure.empty(), failure.c_str());
+      }
+
+      {
+        std::lock_guard lock(mutex);
+        // The generated camera is moving right at t=2 s. In the aligned Z-up
+        // world, camera-right is -Y. Pose and velocity must use that same
+        // basis.
+        check(output && output->healthy && output->pose(1, 3) < -0.04 &&
+                  output->velocity.y() < -0.15 &&
+                  std::abs(output->velocity.x()) < 0.03 &&
+                  std::abs(output->velocity.z()) < 0.03,
+              "VIO pose and velocity disagree with metric motion/world axes");
+      }
+      tracker.finish();
+    }
+
+    Pipeline pipeline(config);
+    StereoSource source(config.camera);
     std::unique_ptr<RenderData> display;
     auto refresh = [&] {
       if (auto update = pipeline.latestRender()) display = std::move(update);
     };
-    auto submit = [&](const cv::Mat& l, const cv::Mat& r, double timestamp) {
+
+    auto submit = [&](StereoFrame frame, bool expect_healthy) {
       const auto processed = pipeline.trackedFrames() + pipeline.lostFrames();
-      StereoFrame frame;
-      frame.left = l;
-      frame.right = r;
-      frame.metric_depth = depth;
-      frame.timestamp = timestamp;
-      check(pipeline.submit(std::move(frame)),
-            "Unexpected tracking queue overflow");
+      check(pipeline.submit(std::move(frame)), "Sensor submission failed");
       waitFor(
           pipeline,
           [&] {
             refresh();
             return pipeline.trackedFrames() + pipeline.lostFrames() > processed;
           },
-          "Tracker did not process a frame");
-    };
-
-    // Wait for each integration so no valid depth frames remain queued at loss.
-    for (int i = 0; i < 10; ++i) {
-      submit(left, right, i / config.camera.rate);
+          "Basalt did not return a timestamp-matched state");
       waitFor(
           pipeline,
           [&] {
             refresh();
-            return pipeline.integratedFrames() == static_cast<size_t>(i + 1) &&
-                   display && !display->mesh_polygons_.empty();
+            return display && display->camera_pose_valid_ == expect_healthy;
           },
-          "Textured stereo did not produce a mesh");
-    }
-    check(display->tracking_status_ == TrackingStatus::Tracking &&
-              display->camera_pose_valid_,
-          "Valid tracking was not displayed");
-    const auto integrated = pipeline.integratedFrames();
-    const auto trajectory_size = display->trajectory_poses_.size();
+          "Unexpected VIO health state");
+    };
 
-    // A timestamp past Stella's initialization retry window prevents this
-    // deliberate loss from resetting the map instead of trying relocalization.
-    cv::Mat blank(left.size(), left.type(), cv::Scalar(30, 30, 30));
-    submit(blank, blank, 10.0);
-    waitFor(
-        pipeline,
-        [&] {
-          refresh();
-          return display && display->tracking_status_ == TrackingStatus::Lost &&
-                 !display->camera_pose_valid_;
-        },
-        "Tracking loss was not displayed");
-    cv::Mat changed(left.size(), left.type(), cv::Scalar(70, 70, 70));
-    submit(changed, changed, 10.05);
+    for (int i = 0; i < 12; ++i) {
+      const auto completed =
+          pipeline.integratedFrames() + pipeline.motionSkippedFrames();
+      submit(source.next(false, i), true);
+      waitFor(
+          pipeline,
+          [&] {
+            refresh();
+            return pipeline.integratedFrames() +
+                       pipeline.motionSkippedFrames() >
+                   completed;
+          },
+          "Healthy posed frame did not reach the mapper");
+    }
+
+    check(
+        pipeline.integratedFrames() == 5 && pipeline.motionSkippedFrames() == 7,
+        "Stationary motion gate did not stop repeated TSDF integration");
+    check(display && !display->mesh_polygons_.empty(),
+          "Basalt did not produce a mesh");
+
+    const auto integrated = pipeline.integratedFrames();
+    submit(source.next(true, 30), false);
+    submit(source.next(true, 70), false);
     refresh();
     check(display->camera_image_.at<cv::Vec3b>(0, 0) == cv::Vec3b(70, 70, 70) &&
               display->camera_image_right_.at<cv::Vec3b>(0, 0) ==
                   cv::Vec3b(70, 70, 70),
-          "Stereo insets froze during tracking loss");
-    check(display->tracking_status_ == TrackingStatus::Lost &&
-              !display->camera_pose_valid_,
-          "A lost pose was marked valid");
-    check(pipeline.integratedFrames() == integrated &&
-              display->trajectory_poses_.size() == trajectory_size,
-          "Untracked frames changed reconstruction or trajectory");
-    // An extraction from the last valid integration may still finish after the
-    // loss notification; it must not clear the retained geometry.
-    check(!display->mesh_vertices_.empty() && !display->mesh_polygons_.empty(),
-          "Last valid mesh was not retained");
+          "Live stereo insets froze when visual tracks were unavailable");
+    check(!display->mesh_polygons_.empty() &&
+              pipeline.integratedFrames() == integrated,
+          "Unreliable tracking cleared or modified reconstruction");
 
-    // Return to the same scene and let Stella's normal BoW relocalizer recover.
-    for (int i = 0; i < 20; ++i) {
-      submit(left, right, 10.1 + i / config.camera.rate);
-      refresh();
-      if (display->tracking_status_ == TrackingStatus::Tracking) break;
-    }
+    // Stereo features can be acquired again while the same inertial world
+    // persists.
+    for (int i = 0; i < 60; ++i) submit(source.next(false, i), true);
     waitFor(
         pipeline,
         [&] {
           refresh();
-          return display->tracking_status_ == TrackingStatus::Tracking &&
-                 display->camera_pose_valid_ &&
-                 pipeline.integratedFrames() > integrated;
+          return pipeline.integratedFrames() > integrated;
         },
-        "Tracking and fusion did not resume after relocalization");
+        "Lateral motion did not resume fusion");
+
+    // The camera has returned to its origin. World Z-up and metric stereo scale
+    // should keep the inertial estimate close despite losing two visual frames.
+    check(cv::norm(display->camera_pose_.translation()) < 0.08,
+          "Stereo-inertial trajectory did not return near its origin");
     check(pipeline.mapResets() == 0,
-          "Relocalization unexpectedly reset the map");
+          "Visual interruption changed the world origin");
+
+    submit(source.next(false, 90, true), true);
+    check(pipeline.mapResets() == 1,
+          "Explicit sensor reset did not start a new map epoch");
+    for (int i = 0; i < 6; ++i) submit(source.next(false, i), true);
+
     pipeline.finish();
     check(pipeline.error().empty(), pipeline.error().c_str());
-    std::cout << "Tracking loss, live stereo display, mesh retention, and "
-                 "relocalization checks passed\n";
+    std::cout << "Basalt IMU/stereo synchronization, metric motion, live "
+                 "display, idle gate, "
+                 "visual recovery, reset, and shutdown checks passed\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -34,6 +34,7 @@ function(stack_project name)
     set(_download
       GIT_REPOSITORY "${ARG_REPOSITORY}"
       GIT_TAG "${ARG_REVISION}"
+      GIT_SUBMODULES ""
       UPDATE_DISCONNECTED TRUE
     )
   else()
@@ -66,36 +67,42 @@ function(stack_project name)
   )
 endfunction()
 
-stack_project(g2o_ep
-  SOURCE "${_upstream}/g2o"
-  REPOSITORY https://github.com/RainerKuemmerle/g2o.git
-  REVISION fd65627348213d56866b24c0b7d054bcf105f0a5
-  ARGS
-    -DG2O_BUILD_APPS=OFF
-    -DG2O_BUILD_EXAMPLES=OFF
-    -DG2O_BUILD_SLAM2D_TYPES=OFF
-    -DG2O_BUILD_SLAM3D_ADDON_TYPES=OFF
-    -DG2O_BUILD_ICP_TYPES=OFF
-    -DG2O_USE_OPENGL=OFF
-    -DG2O_USE_CHOLMOD=OFF
-    -DBUILD_UNITTESTS=OFF
-    -DBUILD_WITH_MARCH_NATIVE=OFF
-)
+# Basalt's VIO core only: no upstream GUI, ROS bags, or offline mapper tools.
+function(stack_source name repository revision)
+  ExternalProject_Add(${name}_source
+    SOURCE_DIR "${_upstream}/${name}"
+    GIT_REPOSITORY "${repository}"
+    GIT_TAG "${revision}"
+    GIT_SUBMODULES ""
+    UPDATE_DISCONNECTED TRUE
+    CONFIGURE_COMMAND "" BUILD_COMMAND "" INSTALL_COMMAND "")
+endfunction()
 
-stack_project(stella_ep
-  SOURCE "${_upstream}/stella_vslam"
-  REPOSITORY https://github.com/stella-cv/stella_vslam.git
-  REVISION e445b5452535e781fdf6777ec33a06f5f8f5e416
-  DEPENDS g2o_ep
-  PATCH "${CMAKE_SOURCE_DIR}/cmake/PatchStella.cmake"
-  ARGS
-    -DUSE_GTSAM=OFF
-    -DBOW_FRAMEWORK=FBoW
-    -DUSE_CUDA_EFFICIENT_DESCRIPTORS=OFF
-    -DUSE_ARUCO=OFF
-    -DBUILD_TESTS=OFF
-    -DBUILD_WITH_MARCH_NATIVE=OFF
-)
+stack_source(basalt https://gitlab.com/VladyslavUsenko/basalt.git
+  0f3b2b52c807f70ff4e2973ce253c73329eea7bc)
+
+stack_source(basalt-headers https://gitlab.com/VladyslavUsenko/basalt-headers.git
+  b7f915b195c87c8373bf93f97a0710bcdaffd718)
+
+stack_source(sophus https://github.com/strasdat/Sophus.git
+  de0f8d3d92bf776271e16de56d1803940ebccab9)
+
+stack_source(cereal https://github.com/USCiLab/cereal.git
+  ebef1e929807629befafbb2918ea1a08c7194554)
+
+stack_source(magic_enum https://github.com/Neargye/magic_enum.git
+  e046b69a3736d314fad813e159b1c192eaef92cd)
+
+stack_project(opengv_ep
+  SOURCE "${_upstream}/opengv"
+  REPOSITORY https://github.com/laurentkneip/opengv.git
+  REVISION 91f4b19c73450833a40e463ad3648aae80b3a7f3
+  ARGS -DBUILD_TESTS=OFF -DBUILD_PYTHON=OFF -DBUILD_SHARED_LIBS=OFF)
+
+stack_project(basalt_ep
+  SOURCE "${CMAKE_SOURCE_DIR}/cmake/basalt"
+  DEPENDS basalt_source basalt-headers_source sophus_source cereal_source magic_enum_source opengv_ep
+  ARGS "-DUPSTREAM_ROOT=${_upstream}")
 
 ExternalProject_Add(vdbfusion_source
   SOURCE_DIR "${_upstream}/vdbfusion"
@@ -122,7 +129,7 @@ stack_project(habitat_ep
 
 stack_project(runtime_ep
   SOURCE "${CMAKE_SOURCE_DIR}/src/runtime"
-  DEPENDS stella_ep habitat_ep vdbfusion_source
+  DEPENDS basalt_ep habitat_ep vdbfusion_source
   ARGS
     "-DHABITAT_SIM_BUILD_DIR=${CMAKE_BINARY_DIR}/habitat_ep"
     "-DVDBFUSION_SOURCE_DIR=${_upstream}/vdbfusion"
@@ -140,8 +147,10 @@ add_custom_target(runtime_assets ALL
 
 if(BUILD_TESTING)
   add_test(NAME pipeline_checks COMMAND "${CMAKE_BINARY_DIR}/runtime_ep/pipeline_checks")
+
   add_test(NAME tracking_display_checks
-    COMMAND "${CMAKE_BINARY_DIR}/runtime_ep/tracking_display_checks" "${_prefix}/models/orb_vocab.fbow")
+    COMMAND "${CMAKE_BINARY_DIR}/runtime_ep/tracking_display_checks")
   set_tests_properties(tracking_display_checks PROPERTIES TIMEOUT 90)
+
   add_test(NAME scene_motion_checks COMMAND "${CMAKE_BINARY_DIR}/runtime_ep/scene_motion_checks")
 endif()

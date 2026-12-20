@@ -21,8 +21,8 @@
 
 #include "Config.hpp"
 #include "Pipeline.hpp"
-#include "StartupProgress.hpp"
 #include "SceneMotion.hpp"
+#include "StartupProgress.hpp"
 #include "esp/core/Esp.h"
 #include "esp/core/Logging.h"
 #include "esp/gfx/LightSetup.h"
@@ -34,33 +34,39 @@
 #include "esp/sensor/VisualSensor.h"
 #include "esp/sim/Simulator.h"
 #include "viewer/OgreViewer.hpp"
+
 DEFINE_string(config, "", "Pipeline configuration path");
 DEFINE_string(habitat_scene, "",
               "Required scene path, absolute or relative to habitat_root");
 DEFINE_int32(habitat_max_frames, -1,
              "Exit after this many stereo capture attempts");
-DEFINE_string(pose_source, "", "Override stella or ground_truth");
+DEFINE_string(pose_source, "", "Override basalt or ground_truth");
 DEFINE_string(depth_source, "", "Override neural or simulator");
 DEFINE_string(depth_provider, "", "Override migraphx or explicit debug cpu");
 DEFINE_string(model, "", "Override Fast-FoundationStereo ONNX path");
-DEFINE_string(vocabulary, "", "Override FBoW vocabulary path");
 DEFINE_bool(visualize, true, "Open reconstruction viewer");
 DEFINE_bool(require_mesh, false,
             "Exit unsuccessfully if no TSDF frames were integrated");
 DEFINE_bool(
     require_tracking, false,
     "Require at least ten tracked frames, no tracking loss, and no map resets");
+
 namespace Cr = Corrade;
 namespace Mn = Magnum;
 using namespace slam_mesh;
+
 namespace {
+
 constexpr double kPi = 3.14159265358979323846;
+
 bool isFiniteVector(const Mn::Vector3& v) {
   return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z());
 }
+
 double yawDegForForward(const Mn::Vector3& f) {
   return std::atan2(-double(f.x()), -double(f.z())) * 180 / kPi;
 }
+
 std::string defaultConfig() {
   char path[PATH_MAX];
   auto n = readlink("/proc/self/exe", path, sizeof(path) - 1);
@@ -75,6 +81,7 @@ std::string defaultConfig() {
   }
   return "params/habitat-sim/pipeline.yaml";
 }
+
 struct SharedParams {
   std::string filepath_, root_;
   Camera camera_;
@@ -86,6 +93,7 @@ struct SharedParams {
   double pbr_tonemap_exposure_ = 6, pbr_gamma_ = 2.2;
   std::optional<Mn::Vector3> initial_body_position_m_;
   std::optional<double> initial_yaw_deg_, initial_pitch_deg_;
+
   std::string resolveHabitatScenePath() const {
     if (FLAGS_habitat_scene.empty())
       throw std::runtime_error("--habitat_scene is required");
@@ -94,6 +102,7 @@ struct SharedParams {
         .lexically_normal()
         .string();
   }
+
   SharedParams(const std::string& path, const Camera& c)
       : filepath_(path),
         camera_(c),
@@ -106,6 +115,7 @@ struct SharedParams {
         c.cy != c.height / 2.0)
       throw std::runtime_error(
           "Habitat camera requires square pixels and centered principal point");
+
     auto n = YAML::LoadFile(path)["simulator"];
     root_ = (std::filesystem::absolute(path).parent_path() /
              n["habitat_root"].as<std::string>())
@@ -121,6 +131,7 @@ struct SharedParams {
       initial_pitch_deg_ = n["initial_pitch_deg"].as<double>();
   }
 };
+
 class DisplayWorker {
  public:
   explicit DisplayWorker(std::function<void()> close)
@@ -143,10 +154,12 @@ class DisplayWorker {
             close();
           }
         }) {}
+
   ~DisplayWorker() {
     done_ = true;
     if (thread_.joinable()) thread_.join();
   }
+
   void submit(std::unique_ptr<RenderData> data) {
     if (!data) return;
     std::lock_guard lock(mutex_);
@@ -159,6 +172,7 @@ class DisplayWorker {
   std::atomic_bool done_{false};
   std::thread thread_;
 };
+
 class HabitatMeshViewer final : public Mn::Platform::Application {
  public:
   explicit HabitatMeshViewer(const Arguments& args)
@@ -179,7 +193,15 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
       initializeStartupPose();
       syncRigTransforms();
     }
-    initial_camera_inverse_ = capturePose().inverse();
+
+    display_from_habitat_ =
+        alignWorld(habitatToZUp() * capturePose()) * habitatToZUp();
+    imu_step_ns_ = std::llround(1e9 / config_.imu_rate);
+    camera_step_ns_ = std::llround(1e9 / config_.camera.rate);
+    next_camera_ns_ = camera_step_ns_;
+    imu_ = std::make_unique<SyntheticImu>(imu_step_ns_);
+    imu_->sample(0, capturePose());
+
     // Show the scene before potentially lengthy GPU session initialization.
     {
       StartupProgress progress("Rendering initial stereo preview");
@@ -187,19 +209,24 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
       Mn::GL::defaultFramebuffer.bind();
       swapBuffers();
     }
+
     pipeline_ = std::make_unique<Pipeline>(config_);
     if (FLAGS_visualize)
       display_ =
           std::make_unique<DisplayWorker>([this] { exit_requested_ = true; });
+
     timeline_.start();
     std::osyncstream(std::cout)
-        << "[startup] Capture ready; starting live reconstruction." << std::endl;
+        << "[startup] Capture ready; starting live reconstruction."
+        << std::endl;
     if (!config_.output_mesh.empty())
       std::osyncstream(std::cout)
           << "[mesh] On normal exit (Esc), save to " << config_.output_mesh
           << " (overwrites the previous file)." << std::endl;
+
     redraw();
   }
+
   ~HabitatMeshViewer() {
     display_.reset();
     if (pipeline_) pipeline_->finish();
@@ -210,56 +237,97 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
     if (FLAGS_config.empty()) FLAGS_config = defaultConfig();
     std::osyncstream(std::cout)
         << "[startup] Configuration: " << FLAGS_config << std::endl;
+
     auto p = loadConfig(FLAGS_config);
     if (!FLAGS_pose_source.empty()) p.pose_source = FLAGS_pose_source;
     if (!FLAGS_depth_source.empty()) p.depth_source = FLAGS_depth_source;
     if (!FLAGS_depth_provider.empty()) p.provider = FLAGS_depth_provider;
     if (!FLAGS_model.empty()) p.model = FLAGS_model;
-    if (!FLAGS_vocabulary.empty()) p.vocabulary = FLAGS_vocabulary;
     return p;
   }
+
   Eigen::Matrix4d capturePose() const {
-    Eigen::Matrix4d rig;
-    const auto m = sensor_rig_node_->absoluteTransformationMatrix();
-    for (int r = 0; r < 4; ++r)
-      for (int c = 0; c < 4; ++c) rig(r, c) = m[c][r];
-    Eigen::Matrix4d cv = Eigen::Matrix4d::Identity();
-    cv(1, 1) = -1;
-    cv(2, 2) = -1;
-    cv(0, 3) = -config_.camera.baseline / 2;
-    return rig * cv;
+    const double radians = kPi / 180;
+    const Eigen::Matrix3d rig =
+        (Eigen::AngleAxisd(yaw_deg_ * radians, Eigen::Vector3d::UnitY()) *
+         Eigen::AngleAxisd(pitch_deg_ * radians, Eigen::Vector3d::UnitX()))
+            .toRotationMatrix();
+    Eigen::Matrix4d out = Eigen::Matrix4d::Identity();
+    out.block<3, 3>(0, 0) = rig * Eigen::Vector3d(1, -1, -1).asDiagonal();
+    out.block<3, 1>(0, 3) =
+        precise_body_position_ +
+        Eigen::Vector3d(0, shared_params_.sensor_height_m_, 0) +
+        rig * Eigen::Vector3d(-config_.camera.baseline / 2, 0, 0);
+    return out;
   }
+
+  void captureFrame() {
+    StereoFrame frame;
+    if (!readStereoBgrImages(&frame.left, &frame.right))
+      throw std::runtime_error("Could not capture calibrated stereo images");
+    frame.timestamp_ns = sim_timestamp_ns_;
+    frame.ground_truth = display_from_habitat_ * capturePose();
+
+    if (config_.depth_source == "simulator") {
+      simulator_->drawObservation("metric_depth");
+      auto* target = simulator_->getRenderTarget("metric_depth");
+      cv::Mat bottom(config_.camera.height, config_.camera.width, CV_32F);
+      Mn::MutableImageView2D view{
+          Mn::PixelFormat::R32F,
+          {config_.camera.width, config_.camera.height},
+          Cr::Containers::ArrayView<char>(reinterpret_cast<char*>(bottom.data),
+                                          bottom.total() * sizeof(float))};
+      target->readFrameDepth(view);
+      cv::flip(bottom, frame.metric_depth, 0);
+    }
+
+    pending_capture_ = std::move(frame);
+  }
+
   void drawEvent() override {
     timeline_.nextFrame();
-    sim_time_sec_ += std::max(0.0, double(timeline_.previousFrameDuration()));
-    applyInteractiveMotion(timeline_.previousFrameDuration());
-    renderStereoToDefaultFramebuffer();
-    if (shouldPublishStereoFrame()) {
-      StereoFrame frame;
-      if (readStereoBgrImages(&frame.left, &frame.right)) {
-        frame.timestamp = sim_time_sec_;
-        frame.ground_truth = initial_camera_inverse_ * capturePose();
-        if (config_.depth_source == "simulator") {
-          simulator_->drawObservation("metric_depth");
-          auto* target = simulator_->getRenderTarget("metric_depth");
-          cv::Mat bottom(config_.camera.height, config_.camera.width, CV_32F);
-          Mn::MutableImageView2D view{
-              Mn::PixelFormat::R32F,
-              {config_.camera.width, config_.camera.height},
-              Cr::Containers::ArrayView<char>(
-                  reinterpret_cast<char*>(bottom.data),
-                  bottom.total() * sizeof(float))};
-          target->readFrameDepth(view);
-          cv::flip(bottom, frame.metric_depth, 0);
-        }
-        pipeline_->submit(std::move(frame));
+
+    // Bound catch-up work. Under rendering overload the SIMULATION clock slows;
+    // no simulated interval is skipped and no IMU measurement is discarded.
+    step_accumulator_ +=
+        std::clamp(double(timeline_.previousFrameDuration()), 0.0, 0.1);
+    const double dt = imu_step_ns_ * 1e-9;
+    while (step_accumulator_ >= dt) {
+      step_accumulator_ -= dt;
+      sim_timestamp_ns_ += imu_step_ns_;
+      applyInteractiveMotion(dt);
+      if (auto sample = imu_->sample(sim_timestamp_ns_, capturePose()))
+        imu_batch_.push_back(*sample);
+
+      // Central-difference IMU needs one future pose, and Basalt's
+      // preintegrator needs a sample beyond the image timestamp. Keep RGB/pose
+      // stamped at capture.
+      if (pending_capture_ && !imu_batch_.empty() &&
+          imu_batch_.back().timestamp_ns > pending_capture_->timestamp_ns) {
+        pending_capture_->imu.swap(imu_batch_);
+        if (!pipeline_->submit(std::move(*pending_capture_))) break;
+        pending_capture_.reset();
         ++published_frame_count_;
-        last_camera_frame_sec_ = sim_time_sec_;
+        if (FLAGS_habitat_max_frames >= 0 &&
+            published_frame_count_ >= size_t(FLAGS_habitat_max_frames))
+          break;
+      }
+
+      if (sim_timestamp_ns_ >= next_camera_ns_) {
+        if (pending_capture_)
+          throw std::runtime_error(
+              "Camera rate leaves insufficient IMU lookahead");
+        renderStereoToDefaultFramebuffer();
+        captureFrame();
+        next_camera_ns_ += camera_step_ns_;
       }
     }
+
+    renderStereoToDefaultFramebuffer();
     if (display_) display_->submit(pipeline_->latestRender());
     Mn::GL::defaultFramebuffer.bind();
     swapBuffers();
+
     auto error = pipeline_->error();
     if (!error.empty()) {
       LOG(ERROR) << error;
@@ -267,6 +335,7 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
       exit(1);
       return;
     }
+
     if (exit_requested_ ||
         (FLAGS_habitat_max_frames >= 0 &&
          published_frame_count_ >= size_t(FLAGS_habitat_max_frames))) {
@@ -282,8 +351,10 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
                : 0);
       return;
     }
+
     redraw();
   }
+
   void viewportEvent(ViewportEvent& event) override {
     Mn::GL::defaultFramebuffer.setViewport({{}, event.framebufferSize()});
   }
@@ -294,6 +365,7 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
       exit(0);
       return;
     }
+
     if (event.key() == Key::H) {
       LOG(INFO) << "Controls: WASD move, Z/X down/up, arrow keys look, "
                    "left or right mouse drag look, Esc quit.";
@@ -328,10 +400,9 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
       return;
     }
     const Mn::Vector2 delta = event.relativePosition();
-    yaw_deg_ -= static_cast<double>(delta.x());
-    pitch_deg_ =
-        std::clamp(pitch_deg_ - static_cast<double>(delta.y()), -89.0, 89.0);
-    syncRigTransforms();
+    target_yaw_deg_ -= static_cast<double>(delta.x());
+    target_pitch_deg_ = std::clamp(
+        target_pitch_deg_ - static_cast<double>(delta.y()), -89.0, 89.0);
     previous_mouse_point_ = getMousePosition(event.position());
     event.setAccepted();
   }
@@ -343,9 +414,9 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
     config.activeSceneName = shared_params_.resolveHabitatScenePath();
     config.sceneDatasetConfigFile = "default";
     config.enablePhysics = true;
-    config.physicsConfigFile =
-        (std::filesystem::path(shared_params_.root_) / "data/default.physics_config.json")
-            .string();
+    config.physicsConfigFile = (std::filesystem::path(shared_params_.root_) /
+                                "data/default.physics_config.json")
+                                   .string();
     config.frustumCulling = true;
     config.requiresTextures = true;
     config.overrideSceneLightDefaults = true;
@@ -359,6 +430,7 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
         esp::physics::PhysicsManager::PhysicsSimulationLibrary::Bullet)
       throw std::runtime_error(
           "Bullet collision support is required for floor/ceiling limits");
+
     installSceneLighting();
     active_scene_graph_ = &simulator_->getActiveSceneGraph();
     agent_body_node_ = &active_scene_graph_->getRootNode().createChild();
@@ -375,6 +447,7 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
       depth->sensorType = esp::sensor::SensorType::Depth;
       sensor_specs.emplace_back(depth);
     }
+
     for (const auto& spec : sensor_specs) {
       simulator_->addSensorToObject(esp::RIGID_STAGE_ID, spec);
       auto sensor =
@@ -445,7 +518,8 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
                 << "]";
     } else {
       throw std::runtime_error(
-          "simulator.initial_position_m must specify a scene-space startup position");
+          "simulator.initial_position_m must specify a scene-space startup "
+          "position");
     }
 
     if (shared_params_.initial_yaw_deg_) {
@@ -454,6 +528,10 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
       yaw_deg_ = deriveStartupYawDeg(body_position_);
     }
     pitch_deg_ = shared_params_.initial_pitch_deg_.value_or(0.0);
+    target_yaw_deg_ = yaw_deg_;
+    target_pitch_deg_ = pitch_deg_;
+    precise_body_position_ = Eigen::Vector3d(
+        body_position_.x(), body_position_.y(), body_position_.z());
 
     LOG(INFO) << "Habitat initial pose: position=[" << body_position_.x()
               << ", " << body_position_.y() << ", " << body_position_.z()
@@ -502,52 +580,67 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
   }
 
   void applyInteractiveMotion(const double dt_sec) {
-    const float move_step =
-        static_cast<float>(shared_params_.move_speed_mps_ * dt_sec);
-    const double look_step_deg =
-        shared_params_.look_speed_deg_per_sec_ * dt_sec;
+    // Give gravity initialization a stationary interval before accepting
+    // motion.
+    if (sim_timestamp_ns_ < 500000000LL) return;
 
-    const Mn::Matrix4 yaw_rotation =
-        Mn::Matrix4::rotationY(Mn::Deg{static_cast<float>(yaw_deg_)});
-    const Mn::Vector3 forward =
-        yaw_rotation.transformVector(Mn::Vector3{0.0f, 0.0f, -1.0f});
-    const Mn::Vector3 right =
-        yaw_rotation.transformVector(Mn::Vector3{1.0f, 0.0f, 0.0f});
-    Mn::Vector3 movement =
-        forward * float(int(isKeyPressed(Key::W)) - int(isKeyPressed(Key::S))) +
-        right * float(int(isKeyPressed(Key::D)) - int(isKeyPressed(Key::A))) +
-        Mn::Vector3{0.0f,
-                    float(int(isKeyPressed(Key::X)) - int(isKeyPressed(Key::Z))),
-                    0.0f};
-    if (movement.dot() > 1.0f) movement = movement.normalized();
-    const auto camera_center =
-        body_position_ +
-        Mn::Vector3{0.0f, float(shared_params_.sensor_height_m_), 0.0f};
-    // A sphere enclosing both cameras keeps the near plane clear at any yaw.
+    const double look_step = shared_params_.look_speed_deg_per_sec_ * dt_sec;
+    target_yaw_deg_ += look_step * (int(isKeyPressed(Key::Left)) -
+                                    int(isKeyPressed(Key::Right)));
+    target_pitch_deg_ = std::clamp(
+        target_pitch_deg_ + look_step * (int(isKeyPressed(Key::Up)) -
+                                         int(isKeyPressed(Key::Down))),
+        -89.0, 89.0);
+
+    auto rotate = [&](double target, double& value, double& speed) {
+      const double desired = std::clamp((target - value) / 0.08, -180.0, 180.0);
+      speed += std::clamp(desired - speed, -720.0 * dt_sec, 720.0 * dt_sec);
+      value += speed * dt_sec;
+    };
+    rotate(target_yaw_deg_, yaw_deg_, yaw_speed_);
+    rotate(target_pitch_deg_, pitch_deg_, pitch_speed_);
+    pitch_deg_ = std::clamp(pitch_deg_, -89.0, 89.0);
+
+    const Eigen::Matrix3d yaw =
+        Eigen::AngleAxisd(yaw_deg_ * kPi / 180, Eigen::Vector3d::UnitY())
+            .matrix();
+    Eigen::Vector3d direction =
+        yaw * Eigen::Vector3d(
+                  int(isKeyPressed(Key::D)) - int(isKeyPressed(Key::A)), 0,
+                  int(isKeyPressed(Key::S)) - int(isKeyPressed(Key::W)));
+    direction.y() = int(isKeyPressed(Key::X)) - int(isKeyPressed(Key::Z));
+    if (direction.norm() > 1) direction.normalize();
+
+    const Eigen::Vector3d desired = direction * shared_params_.move_speed_mps_;
+    Eigen::Vector3d change = desired - body_velocity_;
+    if (change.norm() > 12 * dt_sec) change *= (12 * dt_sec) / change.norm();
+    body_velocity_ += change;
+
+    const Eigen::Vector3d requested = body_velocity_ * dt_sec;
+    const Eigen::Vector3d center =
+        precise_body_position_ +
+        Eigen::Vector3d(0, shared_params_.sensor_height_m_, 0);
     const float radius = float(shared_params_.near_plane_m_ +
                                config_.camera.baseline / 2 + 0.05);
-    body_position_ += limitSceneMotion(
-        camera_center, movement * move_step, radius,
+    const auto actual = limitSceneMotion(
+        Mn::Vector3(center.x(), center.y(), center.z()),
+        Mn::Vector3(requested.x(), requested.y(), requested.z()), radius,
         [this](const Mn::Vector3& origin, const Mn::Vector3& direction,
-               float distance, float sphere_radius) -> std::optional<SceneMotionHit> {
+               float distance,
+               float sphere_radius) -> std::optional<SceneMotionHit> {
           const auto hits = simulator_->castSphere(
               esp::geo::Ray{origin, direction}, sphere_radius, distance);
           if (!hits.hasHits()) return std::nullopt;
           const auto& hit = hits.hits.front();
           return SceneMotionHit{float(hit.rayDistance), hit.normal};
         });
-    if (isKeyPressed(Key::Left)) {
-      yaw_deg_ += look_step_deg;
-    }
-    if (isKeyPressed(Key::Right)) {
-      yaw_deg_ -= look_step_deg;
-    }
-    if (isKeyPressed(Key::Up)) {
-      pitch_deg_ = std::clamp(pitch_deg_ + look_step_deg, -89.0, 89.0);
-    }
-    if (isKeyPressed(Key::Down)) {
-      pitch_deg_ = std::clamp(pitch_deg_ - look_step_deg, -89.0, 89.0);
-    }
+
+    const Eigen::Vector3d displacement(actual.x(), actual.y(), actual.z());
+    precise_body_position_ += displacement;
+    body_velocity_ = displacement / dt_sec;
+    body_position_ =
+        Mn::Vector3(precise_body_position_.x(), precise_body_position_.y(),
+                    precise_body_position_.z());
     syncRigTransforms();
   }
 
@@ -590,14 +683,6 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
                              aspectFitRect(right_area, sensor_size));
   }
 
-  bool shouldPublishStereoFrame() const {
-    if (last_camera_frame_sec_ < 0.0) {
-      return true;
-    }
-    return (sim_time_sec_ - last_camera_frame_sec_) >=
-           (1.0 / shared_params_.camera_rate_hz_);
-  }
-
   bool readStereoBgrImages(cv::Mat* left_bgr, cv::Mat* right_bgr) {
     CHECK_NOTNULL(left_bgr);
     CHECK_NOTNULL(right_bgr);
@@ -634,6 +719,7 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
     cv::flip(right_rgba, right_rgba_flipped, 0);
     cv::cvtColor(left_rgba_flipped, *left_bgr, cv::COLOR_RGBA2BGR);
     cv::cvtColor(right_rgba_flipped, *right_bgr, cv::COLOR_RGBA2BGR);
+
     return !left_bgr->empty() && !right_bgr->empty();
   }
 
@@ -676,26 +762,44 @@ class HabitatMeshViewer final : public Mn::Platform::Application {
   SharedParams shared_params_;
   std::unique_ptr<Pipeline> pipeline_;
   std::unique_ptr<DisplayWorker> display_;
+
   esp::logging::LoggingContext logging_context_;
   esp::sim::Simulator::ptr simulator_;
   esp::scene::SceneGraph* active_scene_graph_ = nullptr;
   esp::scene::SceneNode* agent_body_node_ = nullptr;
   esp::scene::SceneNode* sensor_rig_node_ = nullptr;
   Cr::Containers::Array<char> left_rgba_buffer_, right_rgba_buffer_;
+
   Mn::Timeline timeline_;
-  double sim_time_sec_ = 0, last_camera_frame_sec_ = -1;
+  int64_t sim_timestamp_ns_ = 0, imu_step_ns_ = 5000000,
+          camera_step_ns_ = 50000000;
+  int64_t next_camera_ns_ = 50000000;
+  double step_accumulator_ = 0;
+  std::unique_ptr<SyntheticImu> imu_;
+  std::vector<ImuSample> imu_batch_;
+  std::optional<StereoFrame> pending_capture_;
+
+  Eigen::Vector3d precise_body_position_ = Eigen::Vector3d::Zero();
+  Eigen::Vector3d body_velocity_ = Eigen::Vector3d::Zero();
+  double target_yaw_deg_ = 0, target_pitch_deg_ = 0, yaw_speed_ = 0,
+         pitch_speed_ = 0;
   Mn::Vector3 body_position_{0, 0, 0};
   double yaw_deg_ = 0, pitch_deg_ = 0;
+
   bool look_drag_active_ = false;
   Mn::Vector2i previous_mouse_point_;
+
   size_t published_frame_count_ = 0;
   std::atomic_bool exit_requested_{false};
-  Eigen::Matrix4d initial_camera_inverse_ = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d display_from_habitat_ = Eigen::Matrix4d::Identity();
 };
+
 }  // namespace
+
 int main(int argc, char** argv) {
   google::InitGoogleLogging(argv[0]);
   google::ParseCommandLineFlags(&argc, &argv, true);
+
   try {
     std::osyncstream(std::cout)
         << "[startup] Opening Habitat window..." << std::endl;

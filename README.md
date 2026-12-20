@@ -1,7 +1,7 @@
 # Live Stereo Mesh
 
-Reconstruct a live 3D mesh from Habitat-Sim stereo cameras, with camera tracking
-and an interactive OGRE viewer. GPU depth inference runs on AMD ROCm.
+Reconstruct a live 3D mesh from Habitat-Sim stereo cameras, with stereo-inertial
+tracking and an interactive OGRE viewer. GPU depth inference runs on AMD ROCm.
 
 ## Quickstart
 
@@ -16,7 +16,7 @@ sudo apt-get install -y --no-install-recommends \
   build-essential cmake pkg-config git git-lfs python3 \
   libboost-iostreams-dev libeigen3-dev libtbb-dev \
   libopencv-dev libgflags-dev libgoogle-glog-dev \
-  libyaml-cpp-dev libspdlog-dev libsqlite3-dev libsuitesparse-dev libopenvdb-dev \
+  libyaml-cpp-dev libfmt-dev nlohmann-json3-dev libopenvdb-dev \
   libonnxruntime-dev patchelf \
   libogre-1.12-dev libegl-dev libgl1-mesa-dev libglfw3-dev libopenexr-dev \
   libx11-dev libxi-dev libxrandr-dev libxinerama-dev libxcursor-dev libxxf86vm-dev
@@ -26,7 +26,6 @@ sudo apt-get install -y --no-install-recommends \
 
 ```bash
 python3 scripts/install_amd_runtime.py
-python3 scripts/prepare_models.py --vocabulary
 git lfs install
 bash assets/habitat-sim/tools/download_habitat_test_scenes.sh
 ```

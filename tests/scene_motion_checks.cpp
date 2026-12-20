@@ -9,9 +9,11 @@
 #include "esp/physics/bullet/SphereSweep.h"
 
 namespace {
+
 void near(float actual, float expected, const char* message) {
   if (std::abs(actual - expected) > 0.003f) throw std::runtime_error(message);
 }
+
 }  // namespace
 
 int main() {
@@ -35,6 +37,7 @@ int main() {
           btTransform(btQuaternion::getIdentity(), centers[i]));
       world.addCollisionObject(&surfaces[i]);
     }
+
     auto sweep = [&](const Magnum::Vector3& origin,
                      const Magnum::Vector3& direction, float distance,
                      float radius) -> std::optional<slam_mesh::SceneMotionHit> {
@@ -49,10 +52,12 @@ int main() {
           hit->fraction * distance,
           {hit->normal.x(), hit->normal.y(), hit->normal.z()}};
     };
+
     auto move = [&](const Magnum::Vector3& start,
                     const Magnum::Vector3& delta) {
       return start + slam_mesh::limitSceneMotion(start, delta, 0.2f, sweep);
     };
+
     const Magnum::Vector3 eye{0, 1.5f, 0};
     for (int axis = 0; axis < 3; ++axis) {
       for (float sign : {-1.0f, 1.0f}) {
@@ -70,18 +75,22 @@ int main() {
              "can move away from contacts");
       }
     }
+
     const auto corner = move(eye, {100, 0, 100});
     near(corner.x(), 2.8f, "diagonal corner X clearance");
     near(corner.z(), 2.8f, "diagonal corner Z clearance");
     near(corner.y(), eye.y(), "horizontal motion preserves altitude");
+
     const auto at_wall = move(eye, {100, 0, 0});
     const auto slide = move(at_wall, {1, 0, 1});
     near(slide.x(), at_wall.x(), "slide stays outside wall");
     near(slide.z(), 1, "diagonal input slides along wall");
+
     const auto floor = move(eye, {0, -100, 0});
     const auto floor_slide = move(floor, {1, -1, 0});
     near(floor_slide.y(), 0.2f, "diagonal input stays above floor");
     near(floor_slide.x(), 1, "can slide along floor");
+
     near((move(eye, {}) - eye).length(), 0, "opposite keys cancel");
 
     // A center ray fits through this 30 cm gap; the camera volume must not.
@@ -96,6 +105,7 @@ int main() {
     if (move(eye, {0, 0, -100}).z() < -1.4f)
       throw std::runtime_error("camera volume passed through undersized gap");
     for (auto& post : posts) world.removeCollisionObject(&post);
+
     btBoxShape slope_shape({1.0f, 0.1f, 1.0f});
     btCollisionObject slope;
     slope.setCollisionShape(&slope_shape);
@@ -117,7 +127,9 @@ int main() {
     near(move(eye, {100, 0, 0}).y(), eye.y(),
          "horizontal movement preserves altitude against sloping walls");
     world.removeCollisionObject(&tilted_wall);
+
     for (auto& surface : surfaces) world.removeCollisionObject(&surface);
+
     std::cout << "Six-direction sweeps, held keys, sliding, corners, altitude, "
                  "and narrow-gap checks passed\n";
     return 0;

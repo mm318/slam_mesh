@@ -22,6 +22,7 @@
 #include "viewer/RenderData.hpp"
 
 namespace Ogre {
+
 class Camera;
 class Light;
 class ManualObject;
@@ -29,6 +30,7 @@ class RenderWindow;
 class Root;
 class SceneManager;
 class Viewport;
+
 }  // namespace Ogre
 
 namespace slam_mesh {
@@ -37,8 +39,10 @@ class OgreViewer final {
  public:
   explicit OgreViewer(const std::function<void()>& close_callback);
   ~OgreViewer();
+
   OgreViewer(const OgreViewer&) = delete;
   OgreViewer& operator=(const OgreViewer&) = delete;
+
   void spinOnce(std::unique_ptr<RenderData> input);
 
  private:
@@ -68,12 +72,14 @@ class OgreViewer final {
   bool initialization_failed_;
   bool static_scene_created_;
   bool camera_view_initialized_;
+
   double view_target_x_;
   double view_target_y_;
   double view_target_z_;
   double view_distance_;
   double view_yaw_;
   double view_pitch_;
+
   bool mouse_dragging_;
   unsigned int mouse_drag_button_;
   int last_mouse_x_;
@@ -84,12 +90,14 @@ class OgreViewer final {
   Ogre::SceneManager* scene_manager_;
   Ogre::SceneManager* inset_scene_manager_;
   Ogre::SceneManager* inset_scene_manager_right_;
+
   Ogre::Camera* camera_;
   Ogre::Camera* inset_camera_;
   Ogre::Camera* inset_camera_right_;
   Ogre::Viewport* inset_viewport_;
   Ogre::Viewport* inset_viewport_right_;
   Ogre::Light* light_;
+
   Ogre::ManualObject* mesh_object_;
   Ogre::ManualObject* mesh_wire_object_;
   Ogre::ManualObject* overlay_mesh_object_;
@@ -106,6 +114,7 @@ class OgreViewer final {
   cv::Mat texture_cache_;
   cv::Mat inset_texture_cache_;
   cv::Mat inset_texture_cache_right_;
+
   void* x_display_;
   unsigned long x_window_;
   std::optional<TrackingStatus> displayed_tracking_status_;

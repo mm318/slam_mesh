@@ -1,5 +1,8 @@
+find_package(OpenMP REQUIRED)
+
 set(HABITAT_SIM_ROOT "${CMAKE_CURRENT_LIST_DIR}/../src/habitat-sim")
 set(HABITAT_SIM_LIB_DIR "${HABITAT_SIM_BUILD_DIR}/RelWithDebInfo/lib")
+
 find_library(HABITAT_EGL_LIBRARY EGL REQUIRED)
 find_library(HABITAT_OPENGL_LIBRARY OpenGL REQUIRED)
 find_library(HABITAT_RT_LIBRARY rt REQUIRED)
@@ -70,4 +73,3 @@ set(HABITAT_SIM_LINK_LIBS
   "${HABITAT_SIM_LIB_DIR}/libCorradeUtility.a"
   ${CMAKE_DL_LIBS}
   Threads::Threads)
-
