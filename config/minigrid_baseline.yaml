@@ -1,0 +1,17 @@
+# Phase 1: MiniGrid with the deterministic policy. One cell is one map unit.
+map_size: 32  # Initial extent; the map grows on demand.
+
+nav:
+  connectivity: 4
+  inflate_radius: 0
+  min_frontier_size: 1
+  blacklist_radius: 0
+  blacklist_ttl: 50
+
+controller:
+  stuck_timeout_steps: 3
+
+policy:
+  alpha: 0.5
+  epsilon: 1.0
+  stickiness: 0.15

@@ -1,0 +1,53 @@
+# Phases 3 and 4: MiniWorld through a TSDF slice. Cells are 0.08 m.
+env:
+  distractor_keys: 0
+
+slam:
+  pose_source: ground_truth  # Mode 3A; "basalt" selects live VIO.
+  depth_source: simulator    # Mode 3A; "neural" selects Fast-FoundationStereo.
+  cell_size: 0.08
+  map_cells: 256
+  voxel_size: 0.04
+  sdf_trunc: 0.12
+  slice_z: [0.15, 1.35]
+
+# Overrides for `--live` (Mode 3B). Neural depth is the bottleneck, so integrate
+# at 2.5 Hz of simulated time; the simulation waits, it never skips intervals.
+live_slam:
+  pose_source: basalt
+  depth_source: neural
+  map_every: 8
+
+nav:
+  connectivity: 8
+  inflate_radius: 5          # 0.40 m: 0.25 m body plus slice and pose error.
+  min_passable_radius: 4     # 0.32 m
+  soft_radius: 8
+  soft_weight: 1.5
+  band_penalty: 5.0
+  min_frontier_size: 8
+  approach_unreachable: true
+  blacklist_radius: 6
+  blacklist_ttl: 400
+  interaction_min_cells: 11  # 0.88 m
+  interaction_max_cells: 13  # 1.04 m; the arm reaches 1.4 m.
+  interaction_settle_steps: 40
+  rescan_steps: 840          # Three slow turns, outlasting transient depth artifacts.
+  drop_radius: 5
+  entity_radius: 4
+  entity_tolerance: 6
+  replan_period_steps: 20
+
+controller:
+  max_speed: 0.5
+  max_yaw_rate: 0.9
+  clearance_cells: 4
+  entity_radius: 4
+
+policy:
+  alpha: 0.5
+  epsilon: 10.0
+  stickiness: 0.15
+  same_frontier_cells: 10
+
+max_steps: 4000              # Control steps at 20 Hz.

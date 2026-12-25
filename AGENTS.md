@@ -1,0 +1,117 @@
+# Agent guide
+
+[README.md](README.md) covers setup and the shortest run path. This file holds the
+contracts the code relies on and how to verify changes. Defaults live in
+[config/](config), not here.
+
+## Layers
+
+| Layer | Path | May read |
+| --- | --- | --- |
+| Mental map, candidates | `src/core/` | `MentalMapState` only |
+| Planning, frontiers, control | `src/nav/` | `MentalMapState` only |
+| Decisions | `src/policy/` | `MentalMapState` and candidates |
+| Perception and actuation | `src/adapters/` | one environment's sensors |
+| Environments | `src/envs/` | simulator |
+| Loop, benchmark, training | `src/runner.py`, `src/macro_env.py`, `src/train.py` | all of the above |
+| 3D bridge | `cpp/` | companion `slam_mesh` sources, read-only |
+
+`core`, `nav`, and `policy` never import an environment, adapter, or simulator;
+`tests/test_heuristic_e2e.py` enforces this. Success, collisions, and reward are
+for the harness. Never feed them, or any simulator state outside the current
+view, into the map or a policy.
+
+## Contracts to preserve
+
+### Map
+
+- `occ[x, y]` holds `CellState`. Cell centers sit at `origin + index * cell_size`.
+  The map grows on demand, so convert with `world_to_grid`/`grid_to_world` and
+  never cache an index across a step.
+- Keys, balls, and boxes block paths even where `occ` says FREE. Use
+  `occupied_by_entities` before planning.
+- MiniGrid draws the carried object on the agent's own tile. That tile is not a
+  sighting.
+- `objective` comes from the mission text. It is set when the task is to pick up
+  an object instead of reaching a goal tile.
+
+### Planning loop
+
+- `AgentLoop.replan_reason` is the only place that ends a target. The heuristic
+  runner and the learned policy's `MacroStepEnv` share the loop unchanged.
+- A periodic replan that picks the same target must not reset patience or stuck
+  detection (`tests/test_agent_loop.py`).
+- Two radii: `inflate_radius` defines comfortable space and frontiers;
+  `min_passable_radius` is what the body fits through, at a price per cell. Do not
+  merge them, or inflation seals doorways.
+- When no comfortable frontier is reachable, `CandidateGenerator` offers, in order:
+  doors this agent opened that are impassable again, narrow frontiers the body
+  still fits through, then blocked frontiers, viewed from where the cheapest route
+  meets the thinnest barrier. Without the first, a phantom that reseals a doorway
+  leaves nothing on the map to go back to.
+- With no candidate at all the agent scans for `rescan_steps` before reporting a
+  deadlock. In 3D this must outlast transient depth artifacts.
+- An interaction or arrival that achieves nothing counts as an attempt; repeated
+  ones blacklist the target, so the next try comes from elsewhere. Holding still
+  after an interaction is not a livelock.
+- A solid goal is approached as closely as possible, not from interaction range:
+  its known position is only the side seen so far.
+- `flood_fill` settles cost buckets of width 1, which is exact only because every
+  step costs at least 1. Keep soft costs nonnegative.
+
+### 3D
+
+- One simulation clock in int64 nanoseconds: 200 Hz IMU, 20 Hz stereo and
+  control. Slow inference slows the simulation; it never skips intervals.
+- Ground-truth pose and simulator depth are explicit modes (3A). `--live` (3B)
+  uses Basalt and Fast-FoundationStereo. Never fall back from one to the other,
+  or from the GPU to the CPU, without being asked.
+- Basalt is never initialized from ground truth. `KeyDoorWorld` reports
+  collisions for evaluation only.
+- Poses that fail the health check are not fused.
+- After an interaction the agent holds still while forced integrations carve the
+  removed key or door out of the TSDF.
+- An entity is removed only after it is missing from views that should show it,
+  within the range at which the detector can see it.
+- A colored door panel means LOCKED. The detector has no other cue.
+
+### Learned policy
+
+- Reward is the terminal reward minus 0.002 per primitive step, with
+  `gamma = 1` per macro step. Discounting per decision distorts the trade-off
+  between few long moves and many short ones.
+- `OptionFilter` hides an object that was just put down until the map or a door
+  changes. Training and inference must share it; the scorer itself is memoryless.
+- Evaluation seeds start at 1,000,000,000 and are never trained on.
+
+### Companion pipeline
+
+`cpp/` compiles the `slam_mesh` sources in place. Do not edit that checkout from
+here. MIGraphX caches go to `build/migraphx-cache` in this repository.
+
+## Verification
+
+```bash
+pytest tests                                                   # everything
+pytest tests --ignore tests/test_miniworld.py --ignore tests/test_depth_artifacts.py
+```
+
+The 3D tests need the bridge and headless EGL, and skip without them. The files
+are independent, so they can run at the same time.
+
+Benchmarks (phase gates):
+
+```bash
+python -m mental_map_agent.runner --episodes 50                          # 2D
+python -m mental_map_agent.runner --backend miniworld --seed 10 --episodes 8  # 3A
+python -m mental_map_agent.runner --backend miniworld --seed 2 --episodes 1 --live  # 3B
+```
+
+- 2D: at least 98% success per environment, no oscillations, mean replan < 5 ms.
+- 3A: success with zero collisions, mean replan < 25 ms.
+- 3B: a full episode takes far longer than real time because each depth frame
+  takes seconds. Check `tracking_lost_steps` as well as success.
+
+Measure latency on an idle machine. For changes to perception or viewing, record
+with `--rrd` and inspect the map, path, and mesh in Rerun; a passing episode does
+not show that they line up.
