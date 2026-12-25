@@ -68,7 +68,9 @@ view, into the map or a policy.
   or from the GPU to the CPU, without being asked.
 - Basalt is never initialized from ground truth. `KeyDoorWorld` reports
   collisions for evaluation only.
-- Poses that fail the health check are not fused.
+- Poses that fail the health check are never fused. They may steer the agent for
+  `coast_steps`; after that `localized` is false, and the loop only turns in place
+  until tracking returns. Never drive on a stale pose.
 - After an interaction the agent holds still while forced integrations carve the
   removed key or door out of the TSDF.
 - An entity is removed only after it is missing from views that should show it,

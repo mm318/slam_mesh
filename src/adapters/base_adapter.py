@@ -19,6 +19,8 @@ class StepOutcome:
 
 class EnvMapAdapter(Protocol):
     state: MentalMapState
+    # False while `state.agent` is stale because the pose source lost track.
+    localized: bool
 
     def reset(self, seed: Optional[int] = None) -> MentalMapState:
         """Start an episode and fuse the first observation into a fresh map."""

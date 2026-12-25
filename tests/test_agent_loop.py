@@ -22,6 +22,8 @@ CELL = 0.08
 class FrozenAdapter:
     """Two rooms whose doorway is sealed by leftovers that never clear."""
 
+    localized = True
+
     def __init__(self, entity=None):
         self.entity = entity
         self.reset()
@@ -153,3 +155,46 @@ def test_opened_door_that_seals_up_again_is_revisited():
     facing = math.atan2(door[1] - agent.grid_pos[1], door[0] - agent.grid_pos[0])
     assert 9 <= math.dist(agent.grid_pos, door) <= 15
     assert abs(math.remainder(agent.yaw_rad - facing, 2 * math.pi)) < 0.6
+
+
+def test_lost_tracking_stops_driving_and_is_not_a_livelock():
+    loop = make_loop()
+    step, commands = loop.adapter.step, []
+
+    def blind_step(action):
+        blind = not loop.adapter.localized
+        agent = loop.state.agent
+        outcome = step(action)
+        if blind:
+            commands.append(action)
+            loop.state.agent = agent  # The last known pose goes stale.
+        loop.adapter.localized = not 40 <= loop.state.step_count < 100
+        return outcome
+
+    loop.adapter.step = blind_step
+    result = EpisodeRunner(loop, HeuristicPolicy()).run(max_steps=200)
+    assert result.steps == 200 and not result.oscillated
+    assert len(commands) == 60
+    assert all(c.forward == 0 and c.yaw_rate != 0 for c in commands)
+
+
+def test_target_that_keeps_costing_tracking_is_given_up():
+    key = SemanticEntity(EntityType.KEY, 0, 0, (50, 45), (4.0, 3.6, 0.0), 0)
+    loop, policy = make_loop(key), HeuristicPolicy()
+    step, kinds = loop.adapter.step, []
+
+    def step_near_key(action):
+        outcome = step(action)
+        near = math.dist(loop.state.agent.grid_pos, key.grid_pos) < 15
+        loop.adapter.localized = not (near and loop.state.step_count % 40 < 20)
+        return outcome
+
+    loop.adapter.step = step_near_key
+    for _ in range(500):
+        reason = loop.replan_reason()
+        if reason is not None:
+            plan = loop.plan()
+            loop.commit(plan, policy.select(loop.state, plan.candidates), reason)
+            kinds.append(loop.target.kind if loop.target else None)
+        loop.act()
+    assert kinds[0] == "KEY_PICKUP" and FRONTIER in kinds

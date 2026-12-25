@@ -1,6 +1,7 @@
 """Phase 3: TSDF slicing, projected semantics, and the 3D task (Mode 3A)."""
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,7 +11,13 @@ bridge = pytest.importorskip(
     "mental_map_agent.adapters._slam_bridge", reason="C++ bridge not built", exc_type=ImportError
 )
 
-from mental_map_agent.adapters.miniworld_slam_adapter import align_world, despeckle  # noqa: E402
+from mental_map_agent.adapters.miniworld_slam_adapter import (  # noqa: E402
+    MiniWorldSLAMAdapter,
+    SlamConfig,
+    _Frame,
+    align_world,
+    despeckle,
+)
 from mental_map_agent.adapters.semantics import (  # noqa: E402
     CameraView,
     ColorShapeDetector,
@@ -165,3 +172,28 @@ def test_key_door_goal_with_ground_truth_pose_and_depth():
     assert not remaining & {EntityType.KEY, EntityType.DOOR}
     assert not (loop.state.occ == CellState.CLOSED_DOOR).any()
     assert np.mean(result.replan_ms) < 25.0
+
+
+def test_unhealthy_poses_steer_briefly_but_are_never_fused():
+    adapter = object.__new__(MiniWorldSLAMAdapter)
+    adapter.config = SlamConfig(pose_source="basalt", coast_steps=3)
+    adapter.live, adapter.rig = True, SimpleNamespace(camera_height_m=1.2)
+    adapter._pose, adapter._unhealthy, adapter.tracking_lost_steps = None, 0, 0
+    adapter._frames = [_Frame(t, None, None, None, None) for t in (1, 2)]
+
+    def localize(healthy, x=0.0, speed=0.1):
+        pose = np.eye(4)
+        pose[0, 3] = x
+        estimate = SimpleNamespace(healthy=healthy, pose=pose, speed=speed, timestamp_ns=1)
+        adapter.session = SimpleNamespace(wait_pose=lambda *_: estimate)
+        return adapter._localize()
+
+    assert localize(True, 1.0) is adapter._frames[0]
+    for x in (1.1, 1.2, 1.3):
+        assert localize(False, x) is None
+        assert adapter.localized and adapter._pose[0, 3] == x
+    assert localize(False, 1.4) is None
+    assert not adapter.localized and adapter._pose[0, 3] == 1.3
+    assert localize(True, 1.5) is not None and adapter.localized
+    assert localize(False, 9.0, speed=5.0) is None and not adapter.localized
+    assert adapter.tracking_lost_steps == 5

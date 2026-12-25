@@ -100,6 +100,8 @@ def parse_objective(mission: str) -> Optional[Tuple[EntityType, int]]:
 
 
 class MiniGridAdapter:
+    localized = True  # Odometry is exact.
+
     def __init__(self, env: gym.Env, map_size: int = 32):
         self.env = env
         self.map_size = map_size

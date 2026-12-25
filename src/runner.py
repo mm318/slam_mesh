@@ -102,6 +102,7 @@ class AgentLoop:
         self.adapter.reset(seed)
         self.generator.reset()
         self._attempts: Counter = Counter()
+        self._blind = False
         self._known = self._entity_snapshot()
         self._clear_target()
         if self.sink is not None:
@@ -232,6 +233,14 @@ class AgentLoop:
         if self._interacted:
             self._settling -= 1
             return self._execute(self.controller.hold_action())
+        if not self.adapter.localized:
+            # Never drive on a stale pose. Turning brings new features into view,
+            # and a target that keeps costing us tracking is given up.
+            if not self._blind:
+                self._blind = True
+                self._count_attempt()
+            return self._execute(self.controller.scan_action())
+        self._blind = False
 
         look_at = None
         if not self.path and self.target.kind == FRONTIER:
@@ -306,8 +315,8 @@ class EpisodeRunner:
                 result.success = outcome.terminated and outcome.reward > 0
                 break
 
-            if loop.settling:
-                continue  # Holding still on purpose; that ends by itself.
+            if loop.settling or not loop.adapter.localized:
+                continue  # Holding still on purpose, or blind: not a livelock.
             signature = self._signature(loop.state)
             visits[signature] += 1
             if visits[signature] > self.MAX_REPEATS:

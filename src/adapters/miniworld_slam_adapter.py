@@ -45,6 +45,11 @@ class SlamConfig:
     companion_config: str = "../../slam_mesh/params/habitat-sim/pipeline.yaml"
     migraphx_cache: str = "../build/migraphx-cache"
     pose_timeout_ms: int = 2000
+    # Up close a door panel shows too few features to track. Poses stay usable
+    # for control, never for mapping, on inertial data alone for this long: 5 s,
+    # enough to finish an approach. Drift stayed under 3 cm in simulation.
+    coast_steps: int = 100
+    coast_max_speed: float = 1.0
 
     control_rate_hz: int = 20  # Also the stereo rate.
     map_every: int = 4  # Control steps per depth integration and slice.
@@ -191,6 +196,8 @@ class MiniWorldSLAMAdapter:
         self._skipped = 0
         self._refresh = 0
         self._visited: List[Tuple[float, float]] = []
+        self.localized = True
+        self._unhealthy = 0  # Consecutive poses that failed the health check.
         self.tracking_lost_steps = 0
         self.integrations = 0
 
@@ -256,12 +263,12 @@ class MiniWorldSLAMAdapter:
         mapping = self.state.step_count % cfg.map_every == 0
         self._capture(need_images=mapping)
         frame = self._localize()
-        if frame is None or self._pose is None:
+        if self._pose is None or not self.localized:
             return
         self._update_agent()
         if self.sink is not None:
             self.sink.log_camera(self._pose)
-        if mapping:
+        if mapping and frame is not None:
             self._map(frame)
 
     def _time_ns(self) -> int:
@@ -298,7 +305,10 @@ class MiniWorldSLAMAdapter:
         return out
 
     def _localize(self) -> Optional[_Frame]:
-        """Newest frame with a pose; None while tracking is unavailable."""
+        """Newest frame whose pose is good enough to fuse, if any.
+
+        `_pose` and `localized` also cover brief dropouts, for control only.
+        """
         if not self.live:
             self._pose = self._frames[-1].pose
             return self._frames[-1]
@@ -308,10 +318,20 @@ class MiniWorldSLAMAdapter:
         # The newest frame still lacks IMU lookahead, so ask for the one before.
         wanted = self._frames[-2].timestamp_ns
         estimate = self.session.wait_pose(wanted, self.config.pose_timeout_ms)
-        if estimate is None or not estimate.healthy:
-            self.tracking_lost_steps += estimate is not None
+        if estimate is None:
+            self.localized = False
             return None
-        self._pose = self._above_floor(estimate.pose)
+        self._unhealthy = 0 if estimate.healthy else self._unhealthy + 1
+        self.tracking_lost_steps += not estimate.healthy
+        self.localized = estimate.healthy or (
+            self._unhealthy <= self.config.coast_steps
+            and bool(np.isfinite(estimate.pose).all())
+            and estimate.speed <= self.config.coast_max_speed
+        )
+        if self.localized:
+            self._pose = self._above_floor(estimate.pose)
+        if not estimate.healthy:
+            return None
         for frame in self._frames:
             if frame.timestamp_ns == estimate.timestamp_ns:
                 frame.pose = self._pose
