@@ -15,6 +15,7 @@ from mental_map_agent.adapters.minigrid_adapter import (
     view_to_world,
 )
 from mental_map_agent.core.mental_map import (
+    AgentState,
     CellState,
     DoorState,
     EntityType,
@@ -149,7 +150,7 @@ def test_carried_object_is_not_an_entity():
 
 
 def test_map_growth_preserves_world_coordinates():
-    state = MentalMapState.empty((8, 8), cell_size=0.5, origin_world_xy=(1.0, 2.0))
+    state = MentalMapState.empty((8, 8), cell_size=0.5, origin_world=(1.0, 2.0))
     state.occ[3, 4] = CellState.OBSTACLE
     state.entities[(3, 4)] = SemanticEntity(
         EntityType.BALL, RED, 0, (3, 4), (2.5, 4.0, 0.0), last_seen_step=0
@@ -163,7 +164,7 @@ def test_map_growth_preserves_world_coordinates():
 
 
 def test_world_grid_round_trip():
-    state = MentalMapState.empty((40, 30), cell_size=0.1, origin_world_xy=(-2.0, -1.5))
+    state = MentalMapState.empty((40, 30), cell_size=0.1, origin_world=(-2.0, -1.5))
     for cell in [(0, 0), (7, 3), (39, 29)]:
         assert state.world_to_grid(*state.grid_to_world(*cell)) == cell
 
@@ -172,3 +173,18 @@ def test_objective_parsing():
     assert parse_objective("pick up the blue ball") == (EntityType.BALL, BLUE)
     assert parse_objective("use the key to open the door and then get to the goal") is None
     assert parse_objective("traverse the rooms to get to the goal") is None
+
+
+def test_cropped_map_keeps_world_positions_in_3d():
+    state = MentalMapState.empty((20, 20, 20), cell_size=0.5, origin_world=(-5.0, -5.0, -5.0))
+    state.occ[8:12, 9:12, 10:12] = CellState.FREE
+    spot = state.grid_to_world(9, 10, 11)
+    state.agent = AgentState((9, 10, 11), spot, 0.0, None)
+    key = SemanticEntity(EntityType.KEY, 0, 0, (10, 10, 10), state.grid_to_world(10, 10, 10), 0)
+    state.entities[key.grid_pos] = key
+    crop, offset = state.cropped()
+    assert crop.occ.shape == (6, 5, 4) and offset == (7, 8, 9)
+    assert crop.grid_to_world(*crop.agent.grid_pos) == spot
+    ((cell, entity),) = crop.entities.items()
+    assert entity.grid_pos == cell and crop.grid_to_world(*cell) == key.world_pos
+    assert key.grid_pos == (10, 10, 10), "the original must not move"

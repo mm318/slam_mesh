@@ -1,14 +1,16 @@
 """Grid search: single-pair A* and single-source Dijkstra reachability.
 
 Paths exclude the start cell, so an empty path means "already there" and
-`path[0]` is always the next cell to enter or face.
+`path[0]` is always the next cell to enter or face. The kernels are 3D; a 2D
+map is a single layer.
 """
 
 from __future__ import annotations
 
 import heapq
+import itertools
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import numpy as np
 from numba import njit
@@ -18,145 +20,231 @@ from ..core.mental_map import Cell, CellState
 Path = List[Cell]
 
 _FREE = int(CellState.FREE)
-_SQRT2 = 2.0**0.5
 
-# The first four entries are the 4-connected neighborhood.
-_DX = np.array([1, 0, -1, 0, 1, -1, -1, 1], dtype=np.int64)
-_DY = np.array([0, 1, 0, -1, 1, 1, -1, -1], dtype=np.int64)
+# Straight moves come first; ties between equal paths resolve in this order.
+_PLANAR = [(1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, -1, 0)]
+_PLANAR_DIAGONAL = [(1, 1, 0), (-1, 1, 0), (-1, -1, 0), (1, -1, 0)]
+_STRAIGHT = [*_PLANAR, (0, 0, 1), (0, 0, -1)]
+_DIAGONAL = [
+    move for move in itertools.product((-1, 0, 1), repeat=3) if sum(map(abs, move)) > 1
+]
+_MOVES = {
+    n: np.array(moves, dtype=np.int64)
+    for n, moves in {
+        4: _PLANAR,
+        8: _PLANAR + _PLANAR_DIAGONAL,
+        6: _STRAIGHT,
+        26: _STRAIGHT + _DIAGONAL,
+    }.items()
+}
+DIMENSIONS = {4: 2, 8: 2, 6: 3, 26: 3}  # Map axes each connectivity is for.
 
 
 @njit(cache=True)
-def _heuristic(dx, dy, connectivity):
-    dx, dy = abs(dx), abs(dy)
-    if connectivity == 4:
-        return float(dx + dy)
-    return float(max(dx, dy)) + (_SQRT2 - 1.0) * min(dx, dy)
+def _heuristic(dx, dy, dz, diagonal):
+    dx, dy, dz = abs(dx), abs(dy), abs(dz)
+    if not diagonal:
+        return float(dx + dy + dz)
+    low, high = min(dx, dy, dz), max(dx, dy, dz)
+    middle = dx + dy + dz - low - high
+    return high + (2.0**0.5 - 1.0) * middle + (3.0**0.5 - 2.0**0.5) * low
+
+
+@njit(cache=True, inline="always")
+def _sweeps_free(occ, x, y, z, dx, dy, dz):
+    """A diagonal step also passes through every cell of the box it spans."""
+    if dx and occ[x + dx, y, z] != _FREE:
+        return False
+    if dy and occ[x, y + dy, z] != _FREE:
+        return False
+    if dz and occ[x, y, z + dz] != _FREE:
+        return False
+    if dx and dy and dz:
+        return (
+            occ[x + dx, y + dy, z] == _FREE
+            and occ[x + dx, y, z + dz] == _FREE
+            and occ[x, y + dy, z + dz] == _FREE
+        )
+    return True
 
 
 @njit(cache=True)
-def _search(occ, soft, sx, sy, gx, gy, goal_occupied, connectivity, max_cost):
-    """Dijkstra, or A* when a goal is given (gx >= 0). Returns (cost, parent)."""
-    w, h = occ.shape
-    cost = np.full((w, h), np.inf, dtype=np.float64)
-    parent = np.full((w, h), -1, dtype=np.int32)
-    closed = np.zeros((w, h), dtype=np.bool_)
+def _search(occ, soft, start, goal, goal_occupied, moves, max_cost):
+    """Dijkstra, or A* when a goal is given (goal[0] >= 0).
+
+    Returns each cell's cost and the index of the move that entered it.
+    """
+    w, h, d = occ.shape
+    cost = np.full((w, h, d), np.inf, dtype=np.float64)
+    move = np.full((w, h, d), -1, dtype=np.int8)
+    closed = np.zeros((w, h, d), dtype=np.bool_)
+    gx, gy, gz = goal
     directed = gx >= 0
+    count = len(moves)
+    diagonal = count in (8, 26)
 
-    cost[sx, sy] = 0.0
-    heap = [(0.0, sx * h + sy)]
+    sx, sy, sz = start
+    cost[sx, sy, sz] = 0.0
+    heap = [(0.0, (sx * h + sy) * d + sz)]
     while heap:
         _, index = heapq.heappop(heap)
-        x, y = index // h, index % h
-        if closed[x, y]:
+        x, y, z = index // (h * d), index // d % h, index % d
+        if closed[x, y, z]:
             continue
-        closed[x, y] = True
-        if directed and x == gx and y == gy:
+        closed[x, y, z] = True
+        if directed and x == gx and y == gy and z == gz:
             break
 
-        for k in range(connectivity):
-            nx, ny = x + _DX[k], y + _DY[k]
-            if not (0 <= nx < w and 0 <= ny < h) or closed[nx, ny]:
+        for k in range(count):
+            dx, dy, dz = moves[k, 0], moves[k, 1], moves[k, 2]
+            nx, ny, nz = x + dx, y + dy, z + dz
+            if not (0 <= nx < w and 0 <= ny < h and 0 <= nz < d) or closed[nx, ny, nz]:
                 continue
-            if occ[nx, ny] != _FREE and not (goal_occupied and nx == gx and ny == gy):
+            is_goal = nx == gx and ny == gy and nz == gz
+            if occ[nx, ny, nz] != _FREE and not (goal_occupied and is_goal):
                 continue
-            step = 1.0
-            if k >= 4:
-                # A diagonal step sweeps both cardinal neighbors.
-                if occ[nx, y] != _FREE or occ[x, ny] != _FREE:
-                    continue
-                step = _SQRT2
+            axes = abs(dx) + abs(dy) + abs(dz)
+            if axes > 1 and not _sweeps_free(occ, x, y, z, dx, dy, dz):
+                continue
 
-            candidate = cost[x, y] + step * (1.0 + soft[nx, ny])
-            if candidate < cost[nx, ny] and candidate <= max_cost:
-                cost[nx, ny] = candidate
-                parent[nx, ny] = index
+            candidate = cost[x, y, z] + axes**0.5 * (1.0 + soft[nx, ny, nz])
+            if candidate < cost[nx, ny, nz] and candidate <= max_cost:
+                cost[nx, ny, nz] = candidate
+                move[nx, ny, nz] = k
                 priority = candidate
                 if directed:
-                    priority += _heuristic(gx - nx, gy - ny, connectivity)
-                heapq.heappush(heap, (priority, nx * h + ny))
-    return cost, parent
+                    priority += _heuristic(gx - nx, gy - ny, gz - nz, diagonal)
+                heapq.heappush(heap, (priority, (nx * h + ny) * d + nz))
+    return cost, move
 
 
 @njit(cache=True)
-def _flood(occ, soft, sx, sy, connectivity, max_cost):
-    """Dijkstra without a heap. Returns (cost, parent) like `_search`.
+def _flood(free, soft, start, steps, lengths, sweeps, max_cost):
+    """Dijkstra without a heap, on flat grids with a blocked border.
 
-    Every step costs at least 1, so no cell in a cost bucket of width 1 can
-    improve another one in it: the cells of a bucket are final in any order.
+    `steps` are index offsets per move; `sweeps` are those of the cells a
+    diagonal move also passes through, 0 if none. Returns each cell's cost and
+    the move that entered it. Every step costs at least 1, so no cell in a cost
+    bucket of width 1 can improve another one in it: the cells of a bucket are
+    final in any order.
     """
-    w, h = occ.shape
-    cost = np.full((w, h), np.inf, dtype=np.float64)
-    parent = np.full((w, h), -1, dtype=np.int32)
-    closed = np.zeros((w, h), dtype=np.bool_)
+    cost = np.full(len(free), np.inf, dtype=np.float64)
+    move = np.full(len(free), -1, dtype=np.int8)
+    closed = ~free
 
     # Circular buckets as linked lists. One step spans fewer than `count`.
-    count = int(_SQRT2 * (1.0 + soft.max())) + 2
+    count = int(lengths.max() * (1.0 + soft.max())) + 2
     head = np.full(count, -1, dtype=np.int64)
-    link = np.empty(connectivity * w * h + 1, dtype=np.int32)
-    node = np.empty(connectivity * w * h + 1, dtype=np.int32)
-    cost[sx, sy] = 0.0
-    link[0], node[0], head[0] = -1, sx * h + sy, 0
+    room = len(steps) * int(free.sum()) + 1
+    link = np.empty(room, dtype=np.int32)
+    node = np.empty(room, dtype=np.int32)
+    cost[start] = 0.0
+    link[0], node[0], head[0] = -1, start, 0
     used, waiting, level = 1, 1, 0
+    closed[start] = False  # The start may be blocked; it is left, not entered.
 
     while waiting:
-        entry = head[level % count]
+        slot = level % count
+        entry = head[slot]
         if entry < 0:
             level += 1
             continue
-        head[level % count] = link[entry]
+        head[slot] = link[entry]
         waiting -= 1
-        index = node[entry]
-        x, y = index // h, index % h
-        if closed[x, y]:
+        cell = node[entry]
+        if closed[cell]:
             continue
-        closed[x, y] = True
+        closed[cell] = True
+        here = cost[cell]
 
-        for k in range(connectivity):
-            nx, ny = x + _DX[k], y + _DY[k]
-            if not (0 <= nx < w and 0 <= ny < h) or closed[nx, ny] or occ[nx, ny] != _FREE:
+        for k in range(len(steps)):
+            other = cell + steps[k]
+            if closed[other]:
                 continue
-            step = 1.0
-            if k >= 4:
-                if occ[nx, y] != _FREE or occ[x, ny] != _FREE:
-                    continue
-                step = _SQRT2
-            candidate = cost[x, y] + step * (1.0 + soft[nx, ny])
-            if candidate < cost[nx, ny] and candidate <= max_cost:
-                cost[nx, ny] = candidate
-                parent[nx, ny] = index
-                bucket = int(candidate) % count
-                link[used], node[used] = head[bucket], nx * h + ny
-                head[bucket] = used
-                used += 1
-                waiting += 1
-    return cost, parent
+            candidate = here + lengths[k] * (1.0 + soft[other])
+            if candidate >= cost[other] or candidate > max_cost:
+                continue
+            blocked = False
+            for i in range(sweeps.shape[1]):
+                if sweeps[k, i] == 0:
+                    break
+                if not free[cell + sweeps[k, i]]:
+                    blocked = True
+                    break
+            if blocked:
+                continue
+            cost[other] = candidate
+            move[other] = k
+            bucket = int(candidate) % count
+            link[used], node[used] = head[bucket], other
+            head[bucket] = used
+            used += 1
+            waiting += 1
+    return cost, move
+
+
+def _swept(moves: np.ndarray) -> np.ndarray:
+    """Per move, the other cells of the box it spans, padded with zero moves."""
+    out = np.zeros((len(moves), 6, 3), dtype=np.int64)
+    for row, delta in zip(out, moves):
+        partial = {tuple(delta * keep) for keep in itertools.product((0, 1), repeat=3)}
+        for i, cell in enumerate(sorted(partial - {(0, 0, 0), tuple(delta)})):
+            row[i] = cell
+    return out
+
+
+_SWEPT = {n: _swept(moves) for n, moves in _MOVES.items()}
+
+
+def _bucket_flood(occ, soft, start, connectivity, max_cost):
+    """`_flood` on 3D grids; same results as `_search`."""
+    moves = _MOVES[connectivity]
+    shape = tuple(n + 2 for n in occ.shape)
+    strides = np.array([shape[1] * shape[2], shape[2], 1], dtype=np.int64)
+    core = (slice(1, -1),) * 3
+    free, price = np.zeros(shape, dtype=np.bool_), np.zeros(shape, dtype=np.float32)
+    free[core], price[core] = occ == _FREE, soft
+    cost, move = _flood(
+        free.ravel(), price.ravel(), int((np.array(start) + 1) @ strides), moves @ strides,
+        np.sqrt(np.abs(moves).sum(axis=1)), _SWEPT[connectivity] @ strides, max_cost,
+    )
+    return cost.reshape(shape)[core], move.reshape(shape)[core]
+
+
+def layered(grid: np.ndarray) -> np.ndarray:
+    """A 2D grid as a single 3D layer, contiguous for the kernels."""
+    return np.ascontiguousarray(grid.reshape(grid.shape + (1,) * (3 - grid.ndim)))
+
+
+def _lift(cell: Cell) -> Tuple[int, int, int]:
+    x, y, *z = (int(c) for c in cell)
+    return x, y, z[0] if z else 0
 
 
 def _soft(occ: np.ndarray, soft_cost_map: Optional[np.ndarray]) -> np.ndarray:
     if soft_cost_map is None:
-        return np.zeros(occ.shape, dtype=np.float32)
-    return soft_cost_map.astype(np.float32, copy=False)
+        return np.zeros(layered(occ).shape, dtype=np.float32)
+    return layered(soft_cost_map.astype(np.float32, copy=False))
 
 
-def _trace(parent: np.ndarray, start: Cell, goal: Cell) -> Path:
-    h = parent.shape[1]
+def _trace(move: np.ndarray, moves: np.ndarray, start: Cell, goal: Cell) -> Path:
     path: Path = []
     cell = goal
     while cell != start:
         path.append(cell)
-        index = int(parent[cell])
-        cell = (index // h, index % h)
+        cell = tuple(c - int(d) for c, d in zip(cell, moves[move[cell]]))
     path.reverse()
     return path
 
 
 def _inside(occ: np.ndarray, cell: Cell) -> bool:
-    return 0 <= cell[0] < occ.shape[0] and 0 <= cell[1] < occ.shape[1]
+    return all(0 <= c < size for c, size in zip(cell, occ.shape))
 
 
-def _check_connectivity(connectivity: int) -> None:
-    if connectivity not in (4, 8):
-        raise ValueError(f"connectivity must be 4 or 8, not {connectivity}")
+def _moves(connectivity: int, ndim: int) -> np.ndarray:
+    if DIMENSIONS.get(connectivity) != ndim:
+        raise ValueError(f"connectivity {connectivity} does not fit a {ndim}D map")
+    return _MOVES[connectivity]
 
 
 def plan_path(
@@ -172,7 +260,7 @@ def plan_path(
     With `allow_goal_occupied`, the goal itself may be a door or obstacle; the
     controller then stops one cell short and faces it.
     """
-    _check_connectivity(connectivity)
+    moves = _moves(connectivity, occ.ndim)
     if not _inside(occ, start) or not _inside(occ, goal):
         return None
     if start == goal:
@@ -180,10 +268,13 @@ def plan_path(
     if occ[goal] != CellState.FREE and not allow_goal_occupied:
         return None
 
-    cost, parent = _search(
-        occ, _soft(occ, soft_cost_map), *start, *goal, allow_goal_occupied, connectivity, np.inf
+    cost, move = _search(
+        layered(occ), _soft(occ, soft_cost_map), _lift(start), _lift(goal),
+        allow_goal_occupied, moves, np.inf,
     )
-    return _trace(parent, start, goal) if np.isfinite(cost[goal]) else None
+    if not np.isfinite(cost[_lift(goal)]):
+        return None
+    return _trace(move.reshape(occ.shape), moves, start, goal)
 
 
 @dataclass(frozen=True)
@@ -192,7 +283,8 @@ class DistanceField:
 
     start: Cell
     cost: np.ndarray
-    parent: np.ndarray
+    move: np.ndarray  # Index into `moves` of the last step to each cell.
+    moves: np.ndarray
 
     def reachable(self, cell: Cell) -> bool:
         return _inside(self.cost, cell) and bool(np.isfinite(self.cost[cell]))
@@ -200,7 +292,7 @@ class DistanceField:
     def path_to(self, cell: Cell) -> Path:
         if not self.reachable(cell):
             raise ValueError(f"{cell} is not reachable from {self.start}")
-        return _trace(self.parent, self.start, cell)
+        return _trace(self.move, self.moves, self.start, cell)
 
 
 def flood_fill(
@@ -211,12 +303,14 @@ def flood_fill(
     max_cost: float = np.inf,
 ) -> DistanceField:
     """Score every candidate in one pass; reconstruct only the winner's path."""
-    _check_connectivity(connectivity)
+    moves = _moves(connectivity, occ.ndim)
     soft = _soft(occ, soft_cost_map)
-    if connectivity == 8:
-        cost, parent = _flood(occ, soft, *start, connectivity, max_cost)
-    else:
+    if connectivity == 4:
         # Same costs, and small 2D grids gain nothing from buckets. The heap's
         # tie-breaking happens to need fewer turns, which MiniGrid charges for.
-        cost, parent = _search(occ, soft, *start, -1, -1, False, connectivity, max_cost)
-    return DistanceField(start, cost, parent)
+        cost, move = _search(
+            layered(occ), soft, _lift(start), (-1, -1, -1), False, moves, max_cost
+        )
+    else:
+        cost, move = _bucket_flood(layered(occ), soft, _lift(start), connectivity, max_cost)
+    return DistanceField(start, cost.reshape(occ.shape), move.reshape(occ.shape), moves)

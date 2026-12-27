@@ -11,7 +11,7 @@ import yaml
 
 @dataclass(frozen=True)
 class NavConfig:
-    connectivity: int = 4
+    connectivity: int = 4  # 4 or 8 on 2D maps, 6 or 26 on 3D maps.
 
     # Footprint. `inflate_radius` marks comfortable space and defines frontiers;
     # planning may squeeze down to `min_passable_radius` at `band_penalty` per
@@ -23,6 +23,9 @@ class NavConfig:
     band_penalty: float = 5.0
 
     min_frontier_size: int = 1
+    # Split frontiers that extend further than this from their first cell (0 =
+    # never). In 3D they would otherwise merge into one around the whole view.
+    frontier_reach: int = 0
     # When no frontier is reachable, offer vantage points on blocked ones and on
     # opened doors: with noisy depth, looking again may clear a false obstacle.
     approach_unreachable: bool = False
@@ -33,6 +36,8 @@ class NavConfig:
     # 2D value of 1 is exactly the 4-neighborhood.
     interaction_min_cells: float = 1.0
     interaction_max_cells: float = 1.0
+    # 3D: steepest line to a target that the camera can still be aimed along.
+    interaction_max_elevation_deg: float = 90.0
     # Free clearance needed around a drop location (0 = the single-cell rules).
     drop_radius: int = 0
     # Space each KEY/BALL/BOX occupies (0 = its own cell).

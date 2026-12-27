@@ -2,7 +2,8 @@
 
 An embodied agent that builds a persistent map from partial egocentric views,
 explores with frontiers and A*, and solves key/door/goal tasks. The same planner
-and policy run on 2D MiniGrid and on 3D MiniWorld through a live TSDF.
+and policy run on 2D MiniGrid and, through a live TSDF, on a 3D MiniWorld cube
+of rooms that the agent flies through.
 
 ## 2D quickstart
 
@@ -16,6 +17,11 @@ Add `--rrd runs/demo.rrd` and open the file with `rerun runs/demo.rrd` to watch
 the map, frontiers, path, and decisions.
 
 ## 3D
+
+The world is a 2x2x2 cube of rooms. Openings sit at random places on shared
+walls, floors, and ceilings, and some rooms may be sealed off. The goal room is
+behind a locked door. The seed determines the layout; there is no scene file,
+[cube_world.py](src/envs/cube_world.py) builds it.
 
 ### Build the 3D bridge
 

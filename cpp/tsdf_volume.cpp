@@ -41,51 +41,52 @@ void TsdfVolume::integrate(const std::vector<Eigen::Vector3d>& points,
   });
 }
 
-std::vector<int8_t> TsdfVolume::slice(const SliceSpec& spec) const {
-  if (spec.width <= 0 || spec.height <= 0 || spec.cell_size <= 0 ||
-      spec.z_max <= spec.z_min)
-    throw std::invalid_argument("Invalid slice specification");
+void TsdfVolume::occupancy(const GridSpec& spec, int8_t* cells) const {
+  if (spec.shape.minCoeff() <= 0 || spec.cell_size < voxel_size_)
+    throw std::invalid_argument("Invalid occupancy grid specification");
 
-  // Obstacle voxels seen per column; -1 until any voxel is observed.
-  std::vector<int16_t> counts(size_t(spec.width) * spec.height, -1);
+  const size_t depth = spec.shape.z(), layer = spec.shape.y() * depth;
+  std::vector<uint16_t> observed(spec.shape.x() * layer), solid(observed.size());
   // Voxel (i, j, k) is centered at (index + 0.5) * voxel_size.
-  auto toIndex = [&](double z) {
-    return int(std::ceil(z / voxel_size_ - 0.5));
+  const auto toCell = [&](int index, int axis) {
+    const double offset = (index + 0.5) * voxel_size_ - spec.origin[axis];
+    return int(std::floor(offset / spec.cell_size + 0.5));
   };
-  const openvdb::CoordBBox slab(
-      openvdb::Coord(openvdb::Int32(-1e6), openvdb::Int32(-1e6),
-                     toIndex(spec.z_min)),
-      openvdb::Coord(openvdb::Int32(1e6), openvdb::Int32(1e6),
-                     toIndex(spec.z_max) - 1));
 
   const auto weights = volume_->weights_->getConstAccessor();
   for (auto leaf = volume_->tsdf_->tree().cbeginLeaf(); leaf; ++leaf) {
-    if (!slab.hasOverlap(leaf->getNodeBoundingBox())) continue;
-
     const auto* weight_leaf = weights.probeConstLeaf(leaf->origin());
     if (!weight_leaf) continue;
 
+    // Cell index per voxel layer of this leaf, or -1 outside the grid.
+    constexpr int kSide = openvdb::FloatTree::LeafNodeType::DIM;
+    int lookup[3][kSide];
+    for (int axis = 0; axis < 3; ++axis)
+      for (int i = 0; i < kSide; ++i) {
+        const int cell = toCell(leaf->origin()[axis] + i, axis);
+        lookup[axis][i] = cell < spec.shape[axis] ? cell : -1;
+      }
+
     for (auto value = leaf->cbeginValueOn(); value; ++value) {
-      const auto coord = value.getCoord();
-      if (coord.z() < slab.min().z() || coord.z() > slab.max().z()) continue;
       if (weight_leaf->getValue(value.pos()) < spec.min_weight) continue;
 
-      const double x = (coord.x() + 0.5) * voxel_size_ - spec.origin_x;
-      const double y = (coord.y() + 0.5) * voxel_size_ - spec.origin_y;
-      const int gx = int(std::floor(x / spec.cell_size + 0.5));
-      const int gy = int(std::floor(y / spec.cell_size + 0.5));
-      if (gx < 0 || gy < 0 || gx >= spec.width || gy >= spec.height) continue;
+      const auto local = leaf->offsetToLocalCoord(value.pos());
+      const int x = lookup[0][local.x()], y = lookup[1][local.y()],
+                z = lookup[2][local.z()];
+      if (x < 0 || y < 0 || z < 0) continue;
 
-      auto& count = counts[size_t(gx) * spec.height + gy];
-      count = int16_t(std::max<int>(count, 0) + (*value <= spec.obstacle_band));
+      const size_t cell = x * layer + y * depth + z;
+      ++observed[cell];
+      solid[cell] += *value <= spec.obstacle_band;
     }
   }
 
-  std::vector<int8_t> cells(counts.size());
-  std::transform(counts.begin(), counts.end(), cells.begin(), [&](int count) {
-    return int8_t(count < 0 ? -1 : count >= spec.min_obstacle_voxels);
-  });
-  return cells;
+  for (size_t i = 0; i < observed.size(); ++i) {
+    if (solid[i] >= spec.min_obstacle_voxels)
+      cells[i] = 1;
+    else
+      cells[i] = observed[i] >= spec.min_observed_voxels ? 0 : -1;
+  }
 }
 
 std::tuple<std::vector<Eigen::Vector3d>, std::vector<Eigen::Vector3i>>

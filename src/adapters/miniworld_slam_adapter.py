@@ -6,8 +6,8 @@ Pose and depth sources are independent, explicit choices:
 * Mode 3B: ``pose_source="basalt"``, ``depth_source="neural"``. The adapter then
   uses only stereo images, IMU, and gripper feedback.
 
-Both produce the same world frame: Z-up, floor at z=0, origin below the first
-camera, +X along its initial heading.
+Both produce the same world frame: Z-up, origin at the first camera, +X along
+its initial heading.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
-import cv2
 import numpy as np
 
 from ..core.mental_map import (
@@ -27,6 +26,8 @@ from ..core.mental_map import (
     MentalMapState,
 )
 from ..nav.controller import VelocityCommand
+from ..nav.frontiers import cluster_cells
+from ..nav.inflation import ball
 from .base_adapter import StepOutcome
 from .semantics import CameraView, ColorShapeDetector, SemanticTracker
 
@@ -52,7 +53,7 @@ class SlamConfig:
     coast_max_speed: float = 1.0
 
     control_rate_hz: int = 20  # Also the stereo rate.
-    map_every: int = 4  # Control steps per depth integration and slice.
+    map_every: int = 4  # Control steps per depth integration and map update.
     # Skip integration while the camera has barely moved...
     min_translation_m: float = 0.05
     min_rotation_deg: float = 3.0
@@ -61,17 +62,17 @@ class SlamConfig:
     # Integrations forced after an interaction, to observe its effect.
     refresh_after_interaction: int = 8
 
-    cell_size: float = 0.08
-    map_cells: int = 256
+    cell_size: float = 0.12  # A multiple of the voxel size, for even counts.
+    map_cells: int = 128  # Along each axis, centered on the start.
     voxel_size: float = 0.04
     sdf_trunc: float = 0.12
     max_weight: float = 12.0  # Low, so removed objects carve out quickly.
     min_weight: float = 3.0
     obstacle_band: float = 0.04
-    # Flying-pixel filters: obstacle voxels per column, cells per component.
+    # Flying-pixel filters: obstacle voxels per cell, cells per component.
     min_obstacle_voxels: int = 3
     min_obstacle_cells: int = 4
-    slice_z: Tuple[float, float] = (0.15, 1.35)
+    min_observed_voxels: int = 9  # Of a cell's voxels, to call it known.
     pixel_stride: int = 6
     depth_range: Tuple[float, float] = (0.25, 5.0)
 
@@ -84,7 +85,11 @@ class SlamConfig:
         if unknown:
             raise ValueError(f"Unknown SLAM settings: {sorted(unknown)}")
         values = {k: tuple(v) if isinstance(v, list) else v for k, v in values.items()}
-        return cls(**values)
+        config = cls(**values)
+        ratio = config.cell_size / config.voxel_size
+        if ratio < 1 or abs(ratio - round(ratio)) > 1e-6:
+            raise ValueError("cell_size must be a whole multiple of voxel_size")
+        return config
 
 
 @dataclass
@@ -111,14 +116,12 @@ def despeckle(occ: np.ndarray, min_cells: int) -> np.ndarray:
     """Free the obstacle components smaller than `min_cells` (flying pixels).
 
     This is an area opening. A structuring-element opening would also erase
-    walls, which are only about two cells thick in the slice.
+    walls, which are only about two cells thick.
     """
-    obstacle = (occ == CellState.OBSTACLE).astype(np.uint8)
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(obstacle, connectivity=8)
-    small = stats[:, cv2.CC_STAT_AREA] < min_cells
-    small[0] = False  # Background.
     out = occ.copy()
-    out[small[labels]] = CellState.FREE
+    for cells in cluster_cells(occ == CellState.OBSTACLE):
+        if len(cells) < min_cells:
+            out[tuple(cells.T)] = CellState.FREE
     return out
 
 
@@ -195,16 +198,15 @@ class MiniWorldSLAMAdapter:
         self._integrated_pose: Optional[np.ndarray] = None
         self._skipped = 0
         self._refresh = 0
-        self._visited: List[Tuple[float, float]] = []
+        self._visited: List[Tuple[float, float, float]] = []
         self.localized = True
         self._unhealthy = 0  # Consecutive poses that failed the health check.
         self.tracking_lost_steps = 0
         self.integrations = 0
 
-        half = cfg.map_cells // 2 * cfg.cell_size
-        self.state = MentalMapState.empty(
-            (cfg.map_cells, cfg.map_cells), cfg.cell_size, (-half, -half)
-        )
+        # Cell borders fall on voxel borders, so every cell holds whole voxels.
+        corner = (0.5 - cfg.map_cells // 2) * cfg.cell_size
+        self.state = MentalMapState.empty((cfg.map_cells,) * 3, cfg.cell_size, (corner,) * 3)
         self._bootstrap()
         self.state.step_count = 0
         return self.state
@@ -212,20 +214,21 @@ class MiniWorldSLAMAdapter:
     def _bootstrap(self) -> None:
         """Hold still for VIO initialization, then look around once."""
         for _ in range(max(self.config.warmup_steps, 2)):
-            self._control_step(0.0, 0.0)
+            self._control_step(VelocityCommand())
         if self.config.scan_yaw_rate:
+            turn = VelocityCommand(yaw_rate=self.config.scan_yaw_rate)
             duration = 2 * math.pi / self.config.scan_yaw_rate
             for _ in range(round(duration * self.config.control_rate_hz)):
-                self._control_step(0.0, self.config.scan_yaw_rate)
+                self._control_step(turn)
             for _ in range(self.config.control_rate_hz // 2):
-                self._control_step(0.0, 0.0)
+                self._control_step(VelocityCommand())
         if self._pose is None:
             raise RuntimeError("The pose source produced no estimate during warm-up")
 
     def step(self, action: VelocityCommand) -> StepOutcome:
         if action.interaction is not None:
             self._interact(action.interaction)
-        self._control_step(action.forward, action.yaw_rate)
+        self._control_step(action)
         done = self.env.at_goal
         return StepOutcome(reward=float(done), terminated=done)
 
@@ -240,9 +243,7 @@ class MiniWorldSLAMAdapter:
         {"PICKUP": self.env.pickup, "TOGGLE": self.env.toggle, "DROP": self.env.drop}[kind]()
         held = self._inventory()
         if held is not None and before is None:
-            x, y, _ = self.state.agent.world_pos
-            yaw = self.state.agent.yaw_rad
-            self.tracker.forget_nearest(*held, (x + math.cos(yaw), y + math.sin(yaw)))
+            self.tracker.forget_nearest(*held, self._pose[:3, 3] + self._pose[:3, 2])
 
     def _inventory(self) -> Optional[Tuple[EntityType, int]]:
         """Gripper feedback."""
@@ -251,10 +252,12 @@ class MiniWorldSLAMAdapter:
 
     # --- Perception -------------------------------------------------------
 
-    def _control_step(self, forward: float, yaw_rate: float) -> None:
+    def _control_step(self, command: VelocityCommand) -> None:
         cfg = self.config
         for _ in range(self.rig.imu_rate_hz // cfg.control_rate_hz):
-            self.env.simulate(forward, yaw_rate)
+            self.env.simulate(
+                command.forward, command.left, command.up, command.yaw_rate, command.pitch_rate
+            )
             self._ticks += 1
             if self.session is not None:
                 self.session.add_pose(self._time_ns(), self.env.camera_pose())
@@ -296,13 +299,7 @@ class MiniWorldSLAMAdapter:
         pose[:3, 3] = _Z_UP @ camera[:3, 3]
         if self._alignment is None:
             self._alignment = align_world(pose)
-        return self._above_floor(self._alignment @ pose)
-
-    def _above_floor(self, pose: np.ndarray) -> np.ndarray:
-        """The known mounting height turns camera-relative z into height."""
-        out = pose.copy()
-        out[2, 3] += self.rig.camera_height_m
-        return out
+        return self._alignment @ pose
 
     def _localize(self) -> Optional[_Frame]:
         """Newest frame whose pose is good enough to fuse, if any.
@@ -329,7 +326,7 @@ class MiniWorldSLAMAdapter:
             and estimate.speed <= self.config.coast_max_speed
         )
         if self.localized:
-            self._pose = self._above_floor(estimate.pose)
+            self._pose = estimate.pose
         if not estimate.healthy:
             return None
         for frame in self._frames:
@@ -339,20 +336,21 @@ class MiniWorldSLAMAdapter:
         return None
 
     def _update_agent(self) -> None:
-        x, y = float(self._pose[0, 3]), float(self._pose[1, 3])
+        position = tuple(float(v) for v in self._pose[:3, 3])
         forward = self._pose[:3, 2]
-        cell = self.state.ensure_contains(self.state.world_to_grid(x, y))
+        cell = self.state.ensure_contains(self.state.world_to_grid(*position))
         self.state.agent = AgentState(
             grid_pos=cell,
-            world_pos=(x, y, 0.0),
+            world_pos=position,
             yaw_rad=math.atan2(forward[1], forward[0]),
             cardinal_dir=None,
             inventory=self._inventory(),
+            pitch_rad=math.asin(float(np.clip(forward[2], -1, 1))),
         )
         last = self._visited[-1] if self._visited else None
-        if last is None or math.dist(last, (x, y)) > self.config.cell_size / 2:
-            self._visited.append((x, y))
-        self._stamp_visited()
+        if last is None or math.dist(last, position) > self.config.cell_size / 2:
+            self._visited.append(position)
+            self._stamp_visited(self._visited[-1:])
 
     def _should_integrate(self, pose: np.ndarray) -> bool:
         cfg = self.config
@@ -386,7 +384,7 @@ class MiniWorldSLAMAdapter:
         )
         self.integrations += 1
 
-        self._slice()
+        self._update_occupancy()
         view = CameraView(frame.left, frame.depth, frame.pose, self.intrinsics)
         detections = self.detector(view)
         self.tracker.update(view, detections, self.state.step_count)
@@ -394,29 +392,25 @@ class MiniWorldSLAMAdapter:
         self._mark_doors()
         if self.sink is not None:
             mesh = (None, None)
-            if self.integrations % 5 == 0:
+            if self.integrations % 15 == 0:
                 mesh = self.volume.mesh(cfg.min_weight)
             self.sink.log_world(self.intrinsics, frame.left, *mesh)
 
-    def _slice(self) -> None:
+    def _update_occupancy(self) -> None:
         cfg = self.config
-        cells = self.volume.slice(
-            *cfg.slice_z, self.state.origin_world_xy, cfg.cell_size, self.state.occ.shape,
-            cfg.min_weight, cfg.obstacle_band, cfg.min_obstacle_voxels,
+        cells = self.volume.occupancy(
+            self.state.origin_world, cfg.cell_size, self.state.occ.shape, cfg.min_weight,
+            cfg.obstacle_band, cfg.min_obstacle_voxels, cfg.min_observed_voxels,
         )
         self.state.occ = despeckle(cells, cfg.min_obstacle_cells)
-        self._stamp_visited()
+        self._stamp_visited(self._visited)
 
-    def _stamp_visited(self) -> None:
-        """Ground the body has stood on is free, whatever the slice says."""
-        radius = self.env.AGENT_RADIUS / self.config.cell_size
-        reach = math.floor(radius)
-        span = np.arange(-reach, reach + 1)
-        dx, dy = np.meshgrid(span, span, indexing="ij")
-        disk = np.stack([dx, dy], axis=-1)[dx**2 + dy**2 <= radius**2]
-        origin = np.array(self.state.origin_world_xy)
-        centers = np.floor((np.array(self._visited) - origin) / self.config.cell_size + 0.5)
-        cells = (centers[:, None] + disk[None]).reshape(-1, 2).astype(int)
+    def _stamp_visited(self, positions: List[Tuple[float, float, float]]) -> None:
+        """Space the body has passed through is free, whatever the volume says."""
+        body = ball(self.env.AGENT_RADIUS / self.config.cell_size, 3)
+        centers = (np.array(positions) - self.state.origin_world) / self.config.cell_size
+        cells = np.unique(np.floor(centers + 0.5).astype(int), axis=0)
+        cells = (cells[:, None] + body[None]).reshape(-1, 3)
         inside = ((cells >= 0) & (cells < self.state.occ.shape)).all(axis=1)
         self.state.occ[tuple(cells[inside].T)] = CellState.FREE
 
@@ -426,8 +420,7 @@ class MiniWorldSLAMAdapter:
         for track in self.tracker.tracks:
             if track.entity_type != EntityType.DOOR or track.hits < self.tracker.persistence:
                 continue
-            x, y = self.state.world_to_grid(*track.position[:2])
+            cell = self.state.world_to_grid(*track.position)
             reach = math.ceil((track.extent / 2 + self.config.sdf_trunc) / self.config.cell_size)
-            region = np.s_[max(x - reach, 0) : x + reach + 1, max(y - reach, 0) : y + reach + 1]
-            window = occ[region]
+            window = occ[tuple(slice(max(c - reach, 0), max(c + reach + 1, 0)) for c in cell)]
             window[window == CellState.OBSTACLE] = CellState.CLOSED_DOOR

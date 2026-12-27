@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Iterable, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 
-from ..nav.astar import DistanceField, Path, flood_fill
+from ..nav.astar import DIMENSIONS, DistanceField, Path, flood_fill
 from ..nav.config import NavConfig
 from ..nav.frontiers import Frontier, FrontierBlacklist, detect_frontiers
-from ..nav.inflation import inflate_obstacles, soft_cost_map
+from ..nav.inflation import ball, inflate_obstacles, soft_cost_map, squared_clearance
 from .mental_map import (
     MOVABLE_TYPES,
     Cell,
@@ -52,12 +52,17 @@ class Candidate:
 
 @dataclass
 class Plan:
-    """One replan's geometry, kept so only the winning path is reconstructed."""
+    """One replan's geometry, kept so only the winning path is reconstructed.
+
+    Grids and `stands` cover the part of the map that starts at `offset`;
+    candidates, frontiers, and paths use the map's own cells.
+    """
 
     occ: np.ndarray  # Map occupancy plus cells held by movable objects.
     inflated: np.ndarray
     field: DistanceField
     frontiers: List[Frontier]
+    offset: Cell
     candidates: List[Candidate] = field(default_factory=list)
     # Where to stand for each candidate, by index.
     stands: List[Cell] = field(default_factory=list)
@@ -65,10 +70,14 @@ class Plan:
     def path_to(self, candidate: Candidate) -> Path:
         """Path to the candidate; interactions end with the cell to face."""
         index = next(i for i, c in enumerate(self.candidates) if c is candidate)
-        path = self.field.path_to(self.stands[index])
+        path = [shifted(c, self.offset) for c in self.field.path_to(self.stands[index])]
         if candidate.interaction_mode != NAVIGATE:
             path.append(candidate.target_cell)
         return path
+
+
+def shifted(cell: Cell, offset: Cell) -> Cell:
+    return tuple(c + d for c, d in zip(cell, offset))
 
 
 def occupied_by_entities(state: MentalMapState, radius: int = 0) -> np.ndarray:
@@ -79,17 +88,14 @@ def occupied_by_entities(state: MentalMapState, radius: int = 0) -> np.ndarray:
     """
     occ = state.occ.copy()
     for entity in state.iter_entities(*MOVABLE_TYPES):
-        x, y = entity.grid_pos
-        for nx in range(max(x - radius, 0), min(x + radius + 1, occ.shape[0])):
-            for ny in range(max(y - radius, 0), min(y + radius + 1, occ.shape[1])):
-                inside = (nx - x) ** 2 + (ny - y) ** 2 <= radius * radius
-                if inside and occ[nx, ny] == CellState.FREE:
-                    occ[nx, ny] = CellState.OBSTACLE
+        held = ball(radius, occ.ndim) + entity.grid_pos
+        held = tuple(held[((held >= 0) & (held < occ.shape)).all(axis=1)].T)
+        occ[held] = np.where(occ[held] == CellState.FREE, CellState.OBSTACLE, occ[held])
     return occ
 
 
 def is_choke_point(occ: np.ndarray, cell: Cell) -> bool:
-    """True if blocking `cell` could disconnect the free space around it.
+    """True if blocking `cell` of a 2D map could disconnect the space around it.
 
     Covers cells between two opposite walls (corridors, doorways) and any cell
     whose free neighbors are only joined through it. Unknown counts as blocked.
@@ -119,14 +125,15 @@ class CandidateGenerator:
             config.blacklist_radius, config.blacklist_ttl
         )
         # World positions of doors this agent has opened.
-        self.opened_doors: List[Tuple[float, float]] = []
-        reach = math.floor(config.interaction_max_cells)
-        self._stand_offsets = [
-            (dx, dy)
-            for dx in range(-reach, reach + 1)
-            for dy in range(-reach, reach + 1)
-            if config.interaction_min_cells <= math.hypot(dx, dy) <= config.interaction_max_cells
-        ]
+        self.opened_doors: List[Tuple[float, ...]] = []
+        self.ndim = DIMENSIONS[config.connectivity]
+        offsets = ball(config.interaction_max_cells, self.ndim)
+        distance = np.linalg.norm(offsets, axis=1)
+        aimable = distance >= config.interaction_min_cells
+        if self.ndim == 3:
+            steepest = math.sin(math.radians(config.interaction_max_elevation_deg))
+            aimable &= np.abs(offsets[:, 2]) <= steepest * distance + 1e-9
+        self._stand_offsets = offsets[aimable]
 
     def reset(self) -> None:
         self.blacklist.clear()
@@ -134,22 +141,43 @@ class CandidateGenerator:
 
     def generate(self, state: MentalMapState) -> Plan:
         assert state.agent is not None, "the adapter must report a pose before planning"
+        self.blacklist.prune(state.step_count)
+        offset = (0,) * state.ndim
+        if state.ndim == 3:
+            state, offset = state.cropped()
+        plan = self._plan(state, offset)
+
+        # Everything below works in cropped cells; callers use the map's own.
+        if any(offset):
+            for candidate in plan.candidates:
+                candidate.target_cell = shifted(candidate.target_cell, offset)
+            for entity in state.entities.values():
+                entity.grid_pos = shifted(entity.grid_pos, offset)
+            plan.frontiers = [
+                Frontier(shifted(f.target, offset), f.cells + offset, shifted(f.centroid, offset))
+                for f in plan.frontiers
+            ]
+        return plan
+
+    def _plan(self, state: MentalMapState, offset: Cell) -> Plan:
         cfg = self.config
         start = state.agent.grid_pos
         occ = occupied_by_entities(state, cfg.entity_radius)
-        inflated = inflate_obstacles(occ, cfg.inflate_radius, start)
-
-        passable, soft = inflated, None
+        passable = inflated = occ
+        soft = None
         if cfg.inflate_radius > 0:
-            passable = inflate_obstacles(occ, cfg.min_passable_radius, start)
+            clearance = squared_clearance(occ, max(cfg.inflate_radius, cfg.soft_radius))
+            inflated = inflate_obstacles(occ, cfg.inflate_radius, start, clearance)
+            passable = inflate_obstacles(occ, cfg.min_passable_radius, start, clearance)
             soft = soft_cost_map(
-                occ, inflated, cfg.soft_radius, cfg.soft_weight, cfg.band_penalty
+                occ, inflated, cfg.soft_radius, cfg.soft_weight, cfg.band_penalty, clearance
             )
         reach = flood_fill(passable, start, cfg.connectivity, soft)
 
-        self.blacklist.prune(state.step_count)
-        frontiers = detect_frontiers(inflated, state.occ, cfg.min_frontier_size)
-        plan = Plan(occ=occ, inflated=inflated, field=reach, frontiers=frontiers)
+        frontiers = detect_frontiers(
+            inflated, state.occ, cfg.min_frontier_size, cfg.frontier_reach
+        )
+        plan = Plan(occ, inflated, reach, frontiers, offset)
         self._add_entities(state, plan)
         self._add_frontiers(state, plan, passable)
         if state.agent.inventory is not None:
@@ -167,24 +195,27 @@ class CandidateGenerator:
         entity: Optional[SemanticEntity] = None,
         frontier_size: int = 0,
     ) -> None:
-        if stand is None or self.blacklist.contains(target, state.step_count):
+        if stand is None or self._blacklisted(state, plan, target):
             return
         steps = round(float(plan.field.cost[stand])) + (mode != NAVIGATE)
         plan.candidates.append(Candidate(kind, target, steps, mode, entity, frontier_size))
         plan.stands.append(stand)
 
+    def _blacklisted(self, state: MentalMapState, plan: Plan, cell: Cell) -> bool:
+        return self.blacklist.contains(shifted(cell, plan.offset), state.step_count)
+
     def _stand_near(self, plan: Plan, target: Cell) -> Optional[Cell]:
         """Cheapest reachable cell to interact from, with a clear line to target."""
-        cost = plan.field.cost
-        best, best_cost = None, math.inf
-        for dx, dy in self._stand_offsets:
-            cell = (target[0] + dx, target[1] + dy)
-            if not plan.field.reachable(cell) or cost[cell] >= best_cost:
-                continue
-            if self.config.interaction_max_cells > 1 and not _clear_line(plan.occ, cell, target):
-                continue
-            best, best_cost = cell, cost[cell]
-        return best
+        cells = self._stand_offsets + target
+        cells = cells[((cells >= 0) & (cells < plan.occ.shape)).all(axis=1)]
+        cost = plan.field.cost[tuple(cells.T)]
+        for index in np.argsort(cost, kind="stable"):
+            if not np.isfinite(cost[index]):
+                return None
+            cell = tuple(int(c) for c in cells[index])
+            if self.config.interaction_max_cells <= 1 or _clear_line(plan.occ, cell, target):
+                return cell
+        return None
 
     def _closest_to(self, plan: Plan, target: Cell) -> Optional[Cell]:
         """Reachable cell nearest to a solid goal that has a clear line to it.
@@ -193,13 +224,13 @@ class CandidateGenerator:
         so far, so keeping an interaction distance could stop short.
         """
         reach = math.floor(self.config.interaction_max_cells)
-        x0, y0 = max(target[0] - reach, 0), max(target[1] - reach, 0)
-        window = plan.field.cost[x0 : target[0] + reach + 1, y0 : target[1] + reach + 1]
-        cells = np.argwhere(np.isfinite(window)) + (x0, y0)
-        distance = np.hypot(*(cells - target).T)
+        low = [max(c - reach, 0) for c in target]
+        window = plan.field.cost[tuple(slice(a, c + reach + 1) for a, c in zip(low, target))]
+        cells = np.argwhere(np.isfinite(window)) + low
+        distance = np.linalg.norm(cells - target, axis=1)
         cost = plan.field.cost[tuple(cells.T)]
         for index in np.lexsort((cost, distance)):
-            cell = (int(cells[index][0]), int(cells[index][1]))
+            cell = tuple(int(c) for c in cells[index])
             if distance[index] <= reach and _clear_line(plan.occ, cell, target):
                 return cell
         return None
@@ -245,17 +276,24 @@ class CandidateGenerator:
         if not exploring() and cfg.approach_unreachable:
             # A door that was opened yet cannot be passed is a mapping artifact,
             # and with its room never seen nothing else on the map points there.
-            # Size 0 marks a second look rather than a frontier.
             for position in self.opened_doors:
                 cell = state.world_to_grid(*position)
-                if not plan.field.reachable(cell):
-                    stand = self._stand_near(plan, cell)
-                    self._add(state, plan, FRONTIER, NAVIGATE, cell, stand)
+                if state.in_bounds(cell) and not plan.field.reachable(cell):
+                    self._add_second_look(state, plan, cell)
+
+        if not exploring():
+            # Space can be fully mapped by views that only clipped an object.
+            for position in state.unidentified:
+                cell = state.world_to_grid(*position)
+                if state.in_bounds(cell):
+                    self._add_second_look(state, plan, cell)
 
         if not exploring() and cfg.inflate_radius > cfg.min_passable_radius:
             # A doorway glimpsed at an angle may be all that is left to explore,
             # too tight for comfort or too short to stand out from noise.
-            narrow = detect_frontiers(passable, state.occ, max(1, cfg.min_frontier_size // 3))
+            narrow = detect_frontiers(
+                passable, state.occ, max(1, cfg.min_frontier_size // 3), cfg.frontier_reach
+            )
             self._add_reachable_frontiers(state, plan, narrow)
             plan.frontiers.extend(narrow)
 
@@ -272,6 +310,11 @@ class CandidateGenerator:
                     frontier_size=frontier.size,
                 )
 
+    def _add_second_look(self, state: MentalMapState, plan: Plan, cell: Cell) -> None:
+        """Offer to look at a known cell again; size 0 tells it from a frontier."""
+        stand = self._stand_near(plan, cell) or self._closest_to(plan, cell)
+        self._add(state, plan, FRONTIER, NAVIGATE, cell, stand)
+
     def _add_reachable_frontiers(
         self, state: MentalMapState, plan: Plan, frontiers: List[Frontier]
     ) -> List[Frontier]:
@@ -284,9 +327,8 @@ class CandidateGenerator:
                 if not reachable:
                     sealed.append(frontier)
                     continue
-                cx, cy = frontier.centroid
-                target = min(reachable, key=lambda c: (c[0] - cx) ** 2 + (c[1] - cy) ** 2)
-                target = (int(target[0]), int(target[1]))
+                target = min(reachable, key=lambda c: math.dist(c, frontier.centroid))
+                target = tuple(int(c) for c in target)
             self._add(
                 state, plan, FRONTIER, NAVIGATE, target, target, frontier_size=frontier.size
             )
@@ -302,9 +344,9 @@ class CandidateGenerator:
         price[plan.inflated != CellState.FREE] = 2.0
         price[plan.occ == CellState.UNKNOWN] = 10.0
         price[(plan.occ == CellState.OBSTACLE) | (plan.occ == CellState.CLOSED_DOOR)] = 50.0
-        return flood_fill(
-            np.zeros_like(plan.occ), state.agent.grid_pos, self.config.connectivity, price
-        )
+        # Straight moves are precise enough here and far cheaper in 3D.
+        connectivity = 6 if state.ndim == 3 else self.config.connectivity
+        return flood_fill(np.zeros_like(plan.occ), state.agent.grid_pos, connectivity, price)
 
     def _add_drop(self, state: MentalMapState, plan: Plan) -> None:
         """Offer the cheapest safe place to put down the carried object.
@@ -313,20 +355,18 @@ class CandidateGenerator:
         """
         doors = [d.grid_pos for d in state.iter_entities(EntityType.DOOR)]
         cost = plan.field.cost
-        xs, ys = np.nonzero(np.isfinite(cost))
-        order = np.argsort(cost[xs, ys], kind="stable")
-        offsets: Iterable[Tuple[int, int]] = _CARDINALS
-        if self.config.drop_radius:
-            reach = round(self.config.interaction_max_cells)
-            offsets = [(reach * dx, reach * dy) for dx, dy in _CARDINALS]
+        stands = np.argwhere(np.isfinite(cost))
+        order = np.argsort(cost[tuple(stands.T)], kind="stable")
+        reach = round(self.config.interaction_max_cells) if self.config.drop_radius else 1
+        level = (0,) * (state.ndim - 2)  # Objects are put down straight ahead.
 
         for index in order:
-            stand = (int(xs[index]), int(ys[index]))
-            for dx, dy in offsets:
-                cell = (stand[0] + dx, stand[1] + dy)
+            stand = tuple(int(c) for c in stands[index])
+            for dx, dy in _CARDINALS:
+                cell = shifted(stand, (reach * dx, reach * dy, *level))
                 if cell == state.agent.grid_pos or not self._can_drop(state, plan.occ, cell, doors):
                     continue
-                if self.blacklist.contains(cell, state.step_count):
+                if self._blacklisted(state, plan, cell):
                     continue
                 unlocked = next(
                     (
@@ -344,27 +384,24 @@ class CandidateGenerator:
         self, state: MentalMapState, occ: np.ndarray, cell: Cell, doors: List[Cell]
     ) -> bool:
         radius = self.config.drop_radius
-        x, y = cell
-        if not (
-            radius <= x < occ.shape[0] - radius and radius <= y < occ.shape[1] - radius
-        ) or cell in state.entities:
+        inside = all(radius <= c < size - radius for c, size in zip(cell, occ.shape))
+        if not inside or cell in state.entities:
             return False
-        if any(abs(x - dx) + abs(y - dy) <= 1 + 2 * radius for dx, dy in doors):
+        if any(sum(abs(c - d) for c, d in zip(cell, door)) <= 1 + 2 * radius for door in doors):
             return False
         if radius:
-            around = occ[x - radius : x + radius + 1, y - radius : y + radius + 1]
+            around = occ[tuple(slice(c - radius, c + radius + 1) for c in cell)]
             return bool((around == CellState.FREE).all())
         return occ[cell] == CellState.FREE and not is_choke_point(occ, cell)
 
 
 def line_cells(a: Cell, b: Cell) -> List[Cell]:
     """Grid cells sampled along the segment from `a` to `b`, inclusive."""
-    count = max(abs(b[0] - a[0]), abs(b[1] - a[1])) * 2
+    count = max(abs(q - p) for p, q in zip(a, b)) * 2
     if count == 0:
         return [a]
     return [
-        (round(a[0] + (b[0] - a[0]) * i / count), round(a[1] + (b[1] - a[1]) * i / count))
-        for i in range(count + 1)
+        tuple(round(p + (q - p) * i / count) for p, q in zip(a, b)) for i in range(count + 1)
     ]
 
 

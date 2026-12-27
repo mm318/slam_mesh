@@ -10,13 +10,14 @@
 
 namespace slam_bridge {
 
-struct SliceSpec {
-  double z_min = 0.15, z_max = 1.35;    // Slab above the floor, metres.
-  double origin_x = 0, origin_y = 0;    // World position of cell (0, 0)'s center.
-  double cell_size = 0.05;
-  int width = 0, height = 0;
+struct GridSpec {
+  Eigen::Vector3d origin = Eigen::Vector3d::Zero();  // Center of cell (0, 0, 0).
+  double cell_size = 0.12;
+  Eigen::Vector3i shape = Eigen::Vector3i::Zero();
   float min_weight = 3, obstacle_band = 0.04f;
-  int min_obstacle_voxels = 1;          // Per column, to reject flying pixels.
+  // Voxels per cell: solid ones to call it an obstacle (rejects flying
+  // pixels), observed ones to call it known at all.
+  int min_obstacle_voxels = 1, min_observed_voxels = 1;
 };
 
 // VDBFusion volume plus the two queries navigation needs. World frame is Z-up.
@@ -28,8 +29,8 @@ class TsdfVolume {
   void integrate(const std::vector<Eigen::Vector3d>& points,
                  const Eigen::Vector3d& origin);
 
-  // Column states, x-major: -1 unknown, 0 free, 1 obstacle.
-  std::vector<int8_t> slice(const SliceSpec& spec) const;
+  // Writes one state per cell, x-major: -1 unknown, 0 free, 1 obstacle.
+  void occupancy(const GridSpec& spec, int8_t* cells) const;
 
   std::tuple<std::vector<Eigen::Vector3d>, std::vector<Eigen::Vector3i>> mesh(
       float min_weight) const;

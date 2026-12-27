@@ -7,31 +7,44 @@ import pytest
 
 from mental_map_agent.core.mental_map import CellState
 from mental_map_agent.nav.astar import flood_fill, plan_path
-from mental_map_agent.nav.inflation import clearance_cells, inflate_obstacles, soft_cost_map
+from mental_map_agent.nav.inflation import (
+    inflate_obstacles,
+    soft_cost_map,
+    squared_clearance,
+    touches_solid,
+)
 
 
-def reference_cost(occ, start, goal, connectivity):
+def reference_cost(occ, start, goal, diagonal):
     """Textbook Dijkstra in plain Python, as an oracle."""
-    moves = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-    if connectivity == 8:
-        moves += [(1, 1), (1, -1), (-1, 1), (-1, -1)]
-    free = lambda x, y: 0 <= x < occ.shape[0] and 0 <= y < occ.shape[1] and occ[x, y] == 0
+    moves = [m for m in itertools.product((-1, 0, 1), repeat=occ.ndim) if any(m)]
+    if not diagonal:
+        moves = [m for m in moves if sum(map(abs, m)) == 1]
+
+    def sweeps_free(cell, move):
+        """Every cell of the box spanned by the move, its end included."""
+        box = itertools.product(*({0, d} for d in move))
+        cells = [tuple(c + d for c, d in zip(cell, part)) for part in box if any(part)]
+        return all(
+            all(0 <= c < n for c, n in zip(other, occ.shape)) and occ[other] == 0
+            for other in cells
+        )
+
     best, heap = {start: 0.0}, [(0.0, start)]
     while heap:
-        cost, (x, y) = heapq.heappop(heap)
-        if (x, y) == goal:
+        cost, cell = heapq.heappop(heap)
+        if cell == goal:
             return cost
-        if cost > best[(x, y)]:
+        if cost > best[cell]:
             continue
-        for dx, dy in moves:
-            if not free(x + dx, y + dy):
+        for move in moves:
+            if not sweeps_free(cell, move):
                 continue
-            if dx and dy and not (free(x + dx, y) and free(x, y + dy)):
-                continue
-            total = cost + math.hypot(dx, dy)
-            if total < best.get((x + dx, y + dy), math.inf):
-                best[(x + dx, y + dy)] = total
-                heapq.heappush(heap, (total, (x + dx, y + dy)))
+            other = tuple(c + d for c, d in zip(cell, move))
+            total = cost + math.hypot(*move)
+            if total < best.get(other, math.inf):
+                best[other] = total
+                heapq.heappush(heap, (total, other))
     return None
 
 
@@ -40,31 +53,33 @@ def length(start, path):
     return sum(math.dist(a, b) for a, b in itertools.pairwise(cells))
 
 
-@pytest.mark.parametrize("connectivity", [4, 8])
-def test_optimal_and_valid_on_random_grids(connectivity):
+@pytest.mark.parametrize(
+    "connectivity, shape, density, trials",
+    [(4, (15, 12), 0.3, 150), (8, (15, 12), 0.3, 150), (6, (7, 6, 5), 0.4, 60),
+     (26, (7, 6, 5), 0.4, 60)],
+)
+def test_optimal_and_valid_on_random_grids(connectivity, shape, density, trials):
     rng = np.random.default_rng(0)
     solved = 0
-    for _ in range(150):
-        occ = (rng.random((15, 12)) < 0.3).astype(np.int8)
-        start, goal = (0, 0), (14, 11)
+    for _ in range(trials):
+        occ = (rng.random(shape) < density).astype(np.int8)
+        start, goal = (0,) * len(shape), tuple(n - 1 for n in shape)
         occ[start] = occ[goal] = 0
-        want = reference_cost(occ, start, goal, connectivity)
+        want = reference_cost(occ, start, goal, diagonal=connectivity in (8, 26))
         path = plan_path(occ, start, goal, connectivity=connectivity)
         field = flood_fill(occ, start, connectivity)
         if want is None:
             assert path is None and not field.reachable(goal)
             continue
         solved += 1
-        assert length(start, path) == pytest.approx(want)
         assert float(field.cost[goal]) == pytest.approx(want)
-        assert length(start, field.path_to(goal)) == pytest.approx(want)
-        for (x0, y0), (x1, y1) in itertools.pairwise([start, *path]):
-            assert occ[x1, y1] == 0
-            assert max(abs(x1 - x0), abs(y1 - y0)) == 1
-            if x0 != x1 and y0 != y1:
-                assert connectivity == 8
-                assert occ[x1, y0] == 0 and occ[x0, y1] == 0
-    assert solved > 20
+        for route in (path, field.path_to(goal)):
+            assert length(start, route) == pytest.approx(want)
+            for a, b in itertools.pairwise([start, *route]):
+                steps = [abs(p - q) for p, q in zip(a, b)]
+                assert occ[b] == 0 and max(steps) == 1
+                assert sum(steps) == 1 or connectivity in (8, 26)
+    assert solved > trials // 8
 
 
 def test_no_corner_cutting():
@@ -98,7 +113,9 @@ def test_trivial_and_invalid_queries():
     assert plan_path(occ, (1, 1), (1, 1)) == []
     assert plan_path(occ, (1, 1), (9, 1)) is None
     with pytest.raises(ValueError):
-        plan_path(occ, (0, 0), (2, 2), connectivity=6)
+        plan_path(occ, (0, 0), (2, 2), connectivity=6)  # Meant for 3D maps.
+    with pytest.raises(ValueError):
+        plan_path(occ, (0, 0), (2, 2), connectivity=5)
 
 
 def test_soft_cost_prefers_open_space():
@@ -121,7 +138,28 @@ def test_inflation_is_circular_and_preserves_semantics():
     assert inflated[5, 8] == CellState.OBSTACLE, "a shut door is as solid as a wall"
     assert inflated[5, 3] == CellState.FREE
     assert (inflate_obstacles(occ, 0) == occ).all()
-    assert clearance_cells(occ)[8, 5] == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("shape", [(23, 17), (13, 11, 12)])
+def test_clearance_is_exact_up_to_its_reach(shape):
+    rng = np.random.default_rng(3)
+    occ = (rng.random(shape) < 0.01).astype(np.int8) * int(CellState.OBSTACLE)
+    occ[(2,) * len(shape)] = CellState.CLOSED_DOOR
+    solid = np.argwhere(occ != CellState.FREE)
+    cells = np.indices(shape).reshape(len(shape), -1).T
+    exact = ((cells[:, None] - solid[None]) ** 2).sum(axis=2).min(axis=1).reshape(shape)
+    np.testing.assert_array_equal(squared_clearance(occ, 4), np.minimum(exact, 25))
+
+
+def test_local_body_check_agrees_with_inflation():
+    rng = np.random.default_rng(4)
+    occ = rng.choice([-1, 0, 1, 2], p=[0.1, 0.88, 0.01, 0.01], size=(14, 12, 10)).astype(np.int8)
+    agent = (7, 6, 5)
+    occ[agent] = CellState.FREE
+    solid = (CellState.OBSTACLE, CellState.CLOSED_DOOR)
+    inflated = inflate_obstacles(occ, 2, agent)
+    for cell in np.ndindex(occ.shape):
+        assert touches_solid(occ, [cell], 2, agent) == (inflated[cell] in solid)
 
 
 def test_sealed_doorway_stays_reachable_at_a_cost():
@@ -140,16 +178,18 @@ def test_sealed_doorway_stays_reachable_at_a_cost():
     assert soft[10, 7] >= 5.0
 
 
-def test_bucket_flood_matches_heap_dijkstra():
-    from mental_map_agent.nav.astar import _flood, _search
+@pytest.mark.parametrize("connectivity, ndim", [(8, 2), (6, 3), (26, 3)])
+def test_bucket_flood_matches_heap_dijkstra(connectivity, ndim):
+    from mental_map_agent.nav.astar import _MOVES, _bucket_flood, _search
 
     rng = np.random.default_rng(1)
     for _ in range(100):
-        shape = tuple(rng.integers(3, 50, 2))
+        shape = (*rng.integers(3, 50, 2), 1) if ndim == 2 else tuple(rng.integers(2, 14, 3))
         occ = (rng.random(shape) < rng.uniform(0, 0.45)).astype(np.int8)
         soft = (rng.random(shape) * rng.choice([0, 1, 50])).astype(np.float32)
         start = tuple(int(rng.integers(n)) for n in shape)
         limit = float(rng.choice([np.inf, 12.5]))
-        expected, _ = _search(occ, soft, *start, -1, -1, False, 8, limit)
-        actual, _ = _flood(occ, soft, *start, 8, limit)
+        nowhere = (-1, -1, -1)
+        expected, _ = _search(occ, soft, start, nowhere, False, _MOVES[connectivity], limit)
+        actual, _ = _bucket_flood(occ, soft, start, connectivity, limit)
         np.testing.assert_allclose(actual, expected, atol=1e-9)

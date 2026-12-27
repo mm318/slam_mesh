@@ -25,6 +25,8 @@ def encode_map(state: MentalMapState) -> np.ndarray:
     The window doubles until it covers everything known, then each block is
     max-pooled, so small features such as keys survive downsampling.
     """
+    if state.ndim != 2:
+        raise ValueError("The learned policy reads 2D maps only; use the heuristic policy in 3D")
     ax, ay = state.agent.grid_pos
     known = np.argwhere(state.occ != CellState.UNKNOWN)
     reach = int(np.abs(known - (ax, ay)).max()) if len(known) else 0

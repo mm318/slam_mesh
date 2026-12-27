@@ -88,3 +88,21 @@ def test_blacklist_clear():
     blacklist.add((1, 1), 0)
     blacklist.clear()
     assert not blacklist.contains((1, 1), 0)
+
+
+def test_frontiers_and_unknown_neighbors_in_3d():
+    occ = np.full((7, 7, 7), W, dtype=np.int8)
+    occ[1:6, 1:6, 1:6] = F
+    occ[3, 3, 6] = U  # A hole in the ceiling.
+    (frontier,) = detect_frontiers(occ, occ)
+    assert frontier.target == (3, 3, 5) and frontier.size == 1
+    assert unknown_neighbors(occ, frontier.target) == [(3, 3, 6)]
+
+
+def test_reach_splits_large_frontiers_without_losing_cells():
+    occ = np.full((40, 9, 9), F, dtype=np.int8)
+    occ[:, :, 8] = U
+    (whole,) = detect_frontiers(occ, occ)
+    parts = detect_frontiers(occ, occ, reach=6)
+    assert len(parts) > 1 and sum(p.size for p in parts) == whole.size
+    assert all(np.ptp(p.cells, axis=0).max() <= 12 for p in parts)

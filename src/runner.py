@@ -23,12 +23,12 @@ from .core.candidate import (
     Plan,
     occupied_by_entities,
 )
-from .core.mental_map import Cell, CellState, EntityType, MentalMapState
-from .nav.astar import Path
+from .core.mental_map import AgentState, Cell, CellState, EntityType, MentalMapState
+from .nav.astar import DIMENSIONS, Path, plan_path
 from .nav.config import NavConfig, load_yaml
 from .nav.controller import MiniGridController, MotionController
 from .nav.frontiers import unknown_neighbors
-from .nav.inflation import inflate_obstacles
+from .nav.inflation import touches_solid
 from .policy.base_policy import DecisionPolicy
 from .policy.heuristic_policy import HeuristicPolicy
 
@@ -160,7 +160,7 @@ class AgentLoop:
             revisit = self.target.frontier_size == 0
             if not revisit and not unknown_neighbors(self.state.occ, self.target.target_cell):
                 return FRONTIER_RESOLVED
-            # Four quarter turns (or a full 3D sweep) must have shown the
+            # Four quarter turns (or a full sweep in 3D) must have shown the
             # unknown neighbor; if not, it is unobservable from here.
             if not self.path and self._looked > self._look_budget():
                 self.generator.blacklist.add(self.target.target_cell, self.state.step_count)
@@ -185,12 +185,8 @@ class AgentLoop:
         if not cells:
             return False
         occ = occupied_by_entities(self.state, self.config.entity_radius)
-        if self.config.min_passable_radius:
-            occ = inflate_obstacles(
-                occ, self.config.min_passable_radius, self.state.agent.grid_pos
-            )
-        return any(
-            occ[cell] in (CellState.OBSTACLE, CellState.CLOSED_DOOR) for cell in cells
+        return touches_solid(
+            occ, cells, self.config.min_passable_radius, self.state.agent.grid_pos
         )
 
     def plan(self) -> Plan:
@@ -229,7 +225,7 @@ class AgentLoop:
     def act(self) -> StepOutcome:
         """Execute one primitive step towards the target, or scan without one."""
         if self.target is None:
-            return self._execute(self.controller.scan_action())
+            return self._execute(self.controller.scan_action(self.state))
         if self._interacted:
             self._settling -= 1
             return self._execute(self.controller.hold_action())
@@ -239,7 +235,7 @@ class AgentLoop:
             if not self._blind:
                 self._blind = True
                 self._count_attempt()
-            return self._execute(self.controller.scan_action())
+            return self._execute(self.controller.turn_action())
         self._blind = False
 
         look_at = None
@@ -329,22 +325,21 @@ class EpisodeRunner:
     def _signature(state: MentalMapState) -> int:
         agent = state.agent
         entities = sorted((c, e.entity_type, e.color, e.state) for c, e in state.entities.items())
-        return hash(
-            (agent.world_pos, agent.yaw_rad, agent.inventory, state.occ.tobytes(), tuple(entities))
-        )
+        body = (agent.world_pos, agent.yaw_rad, agent.pitch_rad, agent.inventory)
+        return hash((body, state.occ.tobytes(), tuple(entities)))
 
 
 def warm_up() -> None:
     """Compile the numba kernels so the first episode's timings are honest."""
-    state = MentalMapState.empty((8, 8))
-    state.occ[2:6, 2:6] = CellState.FREE
-    from .nav.astar import flood_fill, plan_path
-    from .nav.frontiers import detect_frontiers
-
-    for connectivity in (4, 8):
-        plan_path(state.occ, (2, 2), (5, 5), connectivity=connectivity)
-        flood_fill(state.occ, (2, 2), connectivity)
-    detect_frontiers(state.occ, state.occ)
+    for connectivity, ndim in DIMENSIONS.items():
+        start, goal = (2,) * ndim, (5,) * ndim
+        state = MentalMapState.empty((8,) * ndim)
+        state.occ[(slice(2, 6),) * ndim] = CellState.FREE
+        state.agent = AgentState(start, (2.0, 2.0, 0.0), 0.0, 0)
+        config = NavConfig(connectivity=connectivity, inflate_radius=1, soft_radius=1)
+        CandidateGenerator(config).generate(state)
+        plan_path(state.occ, start, goal, connectivity=connectivity)
+        touches_solid(state.occ, [goal], 1)
 
 
 def make_minigrid_loop(
@@ -367,16 +362,16 @@ def make_miniworld_loop(
     config: Dict[str, Any], config_dir: FilePath = CONFIG_DIR, sink: Optional[Any] = None
 ) -> AgentLoop:
     from .adapters.miniworld_slam_adapter import MiniWorldSLAMAdapter, SlamConfig
-    from .envs.keydoor_world import KeyDoorWorld
-    from .nav.controller import MiniWorldController
+    from .envs.cube_world import CubeWorld
+    from .nav.controller import FlightController
 
     adapter = MiniWorldSLAMAdapter(
-        KeyDoorWorld(**config.get("env", {})), SlamConfig.from_dict(config["slam"]), config_dir
+        CubeWorld(**config.get("env", {})), SlamConfig.from_dict(config["slam"]), config_dir
     )
     adapter.sink = sink
     return AgentLoop(
         adapter,
-        MiniWorldController(**config.get("controller", {})),
+        FlightController(**config.get("controller", {})),
         NavConfig.from_dict(config["nav"]),
         sink,
     )
@@ -432,6 +427,8 @@ def main() -> None:
 
         sink = RerunSink(args.rrd, three_d=three_d)
 
+    if args.policy and three_d:
+        parser.error("--policy needs --backend minigrid: learned policies read 2D maps only")
     policy: DecisionPolicy = HeuristicPolicy(**config.get("policy", {}))
     if args.policy:
         from .policy.learned_policy import LearnedPolicy
@@ -439,7 +436,7 @@ def main() -> None:
         policy = LearnedPolicy.load(args.policy)
 
     report = {}
-    for env_id in ["KeyDoorWorld"] if three_d else args.env:
+    for env_id in ["CubeWorld"] if three_d else args.env:
         if three_d:
             loop = make_miniworld_loop(config, config_path.parent, sink)
         else:

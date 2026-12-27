@@ -1,21 +1,30 @@
 """Unified Rerun logging. The 2D planner layers are identical in both modes.
 
 All `map/*` layers share grid-index coordinates: cell (gx, gy) covers the unit
-square starting at (gx, gy), so its center is drawn at +0.5.
+square starting at (gx, gy), so its center is drawn at +0.5. For a 3D map they
+show the horizontal layer the agent is in, seen from above, and `world/plan/*`
+shows the whole plan in the frame of the reconstruction.
 """
 
 from __future__ import annotations
 
 import math
 from pathlib import Path as FilePath
-from typing import Optional, Sequence, Union
+from typing import List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import rerun as rr
 import rerun.blueprint as rrb
 
 from ..core.candidate import Candidate, Plan
-from ..core.mental_map import Cell, CellState, DoorState, EntityType, MentalMapState
+from ..core.mental_map import (
+    Cell,
+    CellState,
+    DoorState,
+    EntityType,
+    MentalMapState,
+    SemanticEntity,
+)
 from ..nav.astar import Path
 
 COLOR_NAMES = ("red", "green", "blue", "purple", "yellow", "grey")
@@ -37,7 +46,8 @@ def colorize(occ: np.ndarray) -> np.ndarray:
 
 
 def _centers(cells: Sequence[Cell]) -> np.ndarray:
-    return np.asarray(cells, dtype=np.float32).reshape(-1, 2) + 0.5
+    cells = np.asarray(cells, dtype=np.float32)
+    return cells[:, :2] + 0.5 if len(cells) else np.zeros((0, 2), dtype=np.float32)
 
 
 class RerunSink:
@@ -57,12 +67,14 @@ class RerunSink:
             rr.spawn(default_blueprint=blueprint)
         self._episode = -1
         self._ticks = 0
+        self._trail: List[Tuple[float, ...]] = []
         # The 3D bootstrap logs its first meshes before the episode begins.
         rr.set_time("tick", sequence=0)
 
     @staticmethod
     def _blueprint(three_d: bool) -> rrb.Blueprint:
-        plan = rrb.Spatial2DView(origin="map", name="Mental map")
+        name = "Mental map, layer at the agent's height" if three_d else "Mental map"
+        plan = rrb.Spatial2DView(origin="map", name=name)
         log = rrb.TextLogView(origin="diagnostics/policy", name="Decisions")
         plots = rrb.Horizontal(
             rrb.TimeSeriesView(origin="diagnostics/plots", name="Telemetry"),
@@ -81,6 +93,7 @@ class RerunSink:
 
     def begin_episode(self, state: MentalMapState) -> None:
         self._episode += 1
+        self._trail.clear()
         self._tick(state)
         rr.log("diagnostics/policy", rr.TextLog(f"episode {self._episode} started", level="INFO"))
         self.log_step(state)
@@ -118,9 +131,12 @@ class RerunSink:
         reason: str,
     ) -> None:
         self._tick(state)
-        rr.log("map/occupancy", rr.Image(colorize(state.occ)))
-        self._log_frontiers(plan, choice)
+        layer = state.occ if state.ndim == 2 else state.occ[..., state.agent.grid_pos[2]]
+        rr.log("map/occupancy", rr.Image(colorize(layer)))
+        self._log_frontiers(state, plan, choice)
         self._log_entities(state)
+        if state.ndim == 3:
+            self._log_plan_in_world(state, plan, choice, path)
 
         strips = [_centers([state.agent.grid_pos, *path])] if path else []
         rr.log("map/path", rr.LineStrips2D(strips, colors=_TARGET_COLOR, radii=0.12, draw_order=30))
@@ -144,8 +160,41 @@ class RerunSink:
             rr.Scalars([int((state.occ != CellState.UNKNOWN).sum())]),
         )
 
-    def _log_frontiers(self, plan: Plan, choice: Optional[Candidate]) -> None:
-        cells = [f.cells for f in plan.frontiers]
+    def _log_plan_in_world(
+        self, state: MentalMapState, plan: Plan, choice: Optional[Candidate], path: Path
+    ) -> None:
+        def points(cells: Sequence[Cell]) -> np.ndarray:
+            cells = np.asarray(cells, dtype=np.float64).reshape(-1, 3)
+            return state.origin_world + cells * state.cell_size
+
+        self._trail.append(state.agent.world_pos)
+        rr.log("world/plan/trail", rr.LineStrips3D([self._trail], colors=[255, 60, 0], radii=0.01))
+        route = [np.vstack([state.agent.world_pos, points(path)])] if path else []
+        rr.log("world/plan/path", rr.LineStrips3D(route, colors=_TARGET_COLOR, radii=0.025))
+        rr.log(
+            "world/plan/frontiers",
+            rr.Points3D(
+                points([f.target for f in plan.frontiers]), radii=0.06, colors=_FRONTIER_COLOR
+            ),
+        )
+        target = [choice.target_cell] if choice is not None else []
+        rr.log("world/plan/target", rr.Points3D(points(target), radii=0.09, colors=_TARGET_COLOR))
+        entities = list(state.iter_entities())
+        rr.log(
+            "world/plan/entities",
+            rr.Points3D(
+                [e.world_pos for e in entities],
+                radii=0.15,
+                colors=_COLORS[[e.color for e in entities]] if entities else None,
+                labels=[self._label(e) for e in entities],
+            ),
+        )
+
+    def _log_frontiers(
+        self, state: MentalMapState, plan: Plan, choice: Optional[Candidate]
+    ) -> None:
+        height = state.agent.grid_pos[2:]  # Empty on a 2D map, which shows every cell.
+        cells = [f.cells[(f.cells[:, 2:] == height).all(axis=1)] for f in plan.frontiers]
         points = _centers(np.concatenate(cells) if cells else [])
         rr.log(
             "map/frontiers", rr.Points2D(points, radii=0.2, colors=_FRONTIER_COLOR, draw_order=10)
@@ -166,22 +215,23 @@ class RerunSink:
 
     def _log_entities(self, state: MentalMapState) -> None:
         entities = list(state.iter_entities())
-        labels = []
-        for entity in entities:
-            label = f"{COLOR_NAMES[entity.color]} {entity.entity_type.name.lower()}"
-            if entity.entity_type == EntityType.DOOR:
-                label += f" ({DoorState(entity.state).name.lower()})"
-            labels.append(label)
         rr.log(
             "map/entities",
             rr.Points2D(
                 _centers([e.grid_pos for e in entities]),
                 radii=0.3 * max(1.0, 0.3 / state.cell_size),
                 colors=_COLORS[[e.color for e in entities]] if entities else None,
-                labels=labels,
+                labels=[self._label(e) for e in entities],
                 draw_order=20,
             ),
         )
+
+    @staticmethod
+    def _label(entity: SemanticEntity) -> str:
+        label = f"{COLOR_NAMES[entity.color]} {entity.entity_type.name.lower()}"
+        if entity.entity_type == EntityType.DOOR:
+            label += f" ({DoorState(entity.state).name.lower()})"
+        return label
 
     def log_camera(self, pose: np.ndarray) -> None:
         """3D mode, every step: camera-to-world pose (OpenCV axes, Z-up world)."""
@@ -220,5 +270,8 @@ class RerunSink:
                     triangle_indices=triangles,
                     vertex_normals=vertex_normals / np.maximum(norm, 1e-12),
                     albedo_factor=[190, 190, 200],
+                    # Walls face the room they enclose, so this keeps the
+                    # outside of the building from hiding what is in it.
+                    face_rendering=rr.components.MeshFaceRendering.Front,
                 ),
             )

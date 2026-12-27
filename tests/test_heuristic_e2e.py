@@ -50,9 +50,13 @@ def test_no_ground_truth_access():
             assert not any(m.split(".")[0] in ("minigrid", "miniworld") for m in imports), path
         if path.name == "minigrid_adapter.py":
             assert not attributes & {"grid", "gen_obs", "agent_sees", "gen_obs_grid"}, path
+        if path.name == "miniworld_slam_adapter.py":
+            layout = {"rooms", "cells", "doorways", "locked_doorway", "reachable", "entities"}
+            objects = {"door", "goal", "goal_room", "key_room", "start_room", "wall_distance"}
+            assert not attributes & (layout | objects), path
 
 
-def test_planning_latency_on_large_3d_sized_grid():
+def test_planning_latency_on_large_2d_grid():
     """A 256x256 replan with inflation and soft costs must stay under 25 ms."""
     import time
 

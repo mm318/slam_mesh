@@ -25,7 +25,10 @@ view, into the map or a policy.
 
 ### Map
 
-- `occ[x, y]` holds `CellState`. Cell centers sit at `origin + index * cell_size`.
+- `occ[x, y]` (2D) or `occ[x, y, z]` (3D) holds `CellState`, and a cell has as many
+  indices as the map has axes. Core, navigation, and policy code must work for
+  both; only the learned policy is 2D. Cell centers sit at
+  `origin_world + index * cell_size`.
   The map grows on demand, so convert with `world_to_grid`/`grid_to_world` and
   never cache an index across a step.
 - Keys, balls, and boxes block paths even where `occ` says FREE. Use
@@ -34,6 +37,10 @@ view, into the map or a policy.
   sighting.
 - `objective` comes from the mission text. It is set when the task is to pick up
   an object instead of reaching a goal tile.
+
+- `unidentified` lists places where the detector saw something it could not name.
+  Space can be fully mapped by views that only clipped an object, so exploration
+  is not over while any remain.
 
 ### Planning loop
 
@@ -44,10 +51,12 @@ view, into the map or a policy.
 - Two radii: `inflate_radius` defines comfortable space and frontiers;
   `min_passable_radius` is what the body fits through, at a price per cell. Do not
   merge them, or inflation seals doorways.
+- 3D plans are made on a crop around the known cells; `Plan.offset` converts back.
+  Candidates, frontiers, and paths leave the generator in map cells.
 - When no comfortable frontier is reachable, `CandidateGenerator` offers, in order:
-  doors this agent opened that are impassable again, narrow frontiers the body
-  still fits through, then blocked frontiers, viewed from where the cheapest route
-  meets the thinnest barrier. Without the first, a phantom that reseals a doorway
+  doors this agent opened that are impassable again, unidentified sightings, narrow
+  frontiers the body still fits through, then blocked frontiers, viewed from where
+  the cheapest route meets the thinnest barrier. Without the first, a phantom that reseals a doorway
   leaves nothing on the map to go back to.
 - With no candidate at all the agent scans for `rescan_steps` before reporting a
   deadlock. In 3D this must outlast transient depth artifacts.
@@ -61,12 +70,20 @@ view, into the map or a policy.
 
 ### 3D
 
+- `CubeWorld` builds eight equal rooms from the seed. The goal room has one
+  connection, the locked door; the start and the key are in two other rooms on its
+  outer side. Objects never go into rooms that cannot be reached.
+- Objects and the agent can be at any height, so nothing may assume a floor. The
+  map's origin is the first camera pose, and the detector goes by size and shape.
+- Body motion is x/y/z plus yaw; pitch belongs to the camera, which cannot look
+  straight up or down. Interaction poses must respect
+  `interaction_max_elevation_deg`.
 - One simulation clock in int64 nanoseconds: 200 Hz IMU, 20 Hz stereo and
   control. Slow inference slows the simulation; it never skips intervals.
 - Ground-truth pose and simulator depth are explicit modes (3A). `--live` (3B)
   uses Basalt and Fast-FoundationStereo. Never fall back from one to the other,
   or from the GPU to the CPU, without being asked.
-- Basalt is never initialized from ground truth. `KeyDoorWorld` reports
+- Basalt is never initialized from ground truth. `CubeWorld` reports
   collisions for evaluation only.
 - Poses that fail the health check are never fused. They may steer the agent for
   `coast_steps`; after that `localized` is false, and the loop only turns in place
@@ -76,6 +93,11 @@ view, into the map or a policy.
 - An entity is removed only after it is missing from views that should show it,
   within the range at which the detector can see it.
 - A colored door panel means LOCKED. The detector has no other cue.
+- Objects of one color can overlap in the image, such as a key in front of its
+  door. The detector splits blobs where depth jumps; keep it that way, or the two
+  merge into one large door centered between them.
+- A clipped or partly hidden object is evidence that something is there, never that
+  a known object is gone.
 
 ### Learned policy
 

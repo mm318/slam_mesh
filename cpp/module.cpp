@@ -14,7 +14,7 @@
 
 namespace py = pybind11;
 using namespace py::literals;
-using slam_bridge::SliceSpec;
+using slam_bridge::GridSpec;
 using slam_bridge::TsdfVolume;
 
 namespace {
@@ -89,26 +89,26 @@ PYBIND11_MODULE(_slam_bridge, m) {
           "depth"_a, "intrinsics"_a, "pose"_a, "z_min"_a, "z_max"_a,
           "stride"_a = 1, "offset"_a = std::pair<int, int>(0, 0))
       .def(
-          "slice",
-          [](const TsdfVolume& self, double z_min, double z_max,
-             std::pair<double, double> origin, double cell_size,
-             std::pair<int, int> shape, float min_weight,
-             float obstacle_band, int min_obstacle_voxels) {
-            const SliceSpec spec{z_min,         z_max,         origin.first,
-                                 origin.second, cell_size,     shape.first,
-                                 shape.second,  min_weight,    obstacle_band,
-                                 min_obstacle_voxels};
-            std::vector<int8_t> cells;
+          "occupancy",
+          [](const TsdfVolume& self, const Eigen::Vector3d& origin,
+             double cell_size, const Eigen::Vector3i& shape, float min_weight,
+             float obstacle_band, int min_obstacle_voxels,
+             int min_observed_voxels) {
+            const GridSpec spec{origin,        cell_size,
+                                shape,         min_weight,
+                                obstacle_band, min_obstacle_voxels,
+                                min_observed_voxels};
+            py::array_t<int8_t> out({shape.x(), shape.y(), shape.z()});
+            auto* cells = out.mutable_data();
             {
               py::gil_scoped_release release;
-              cells = self.slice(spec);
+              self.occupancy(spec, cells);
             }
-            py::array_t<int8_t> out({shape.first, shape.second});
-            std::memcpy(out.mutable_data(), cells.data(), cells.size());
             return out;
           },
-          "z_min"_a, "z_max"_a, "origin"_a, "cell_size"_a, "shape"_a,
-          "min_weight"_a, "obstacle_band"_a, "min_obstacle_voxels"_a = 1)
+          "origin"_a, "cell_size"_a, "shape"_a, "min_weight"_a,
+          "obstacle_band"_a, "min_obstacle_voxels"_a = 1,
+          "min_observed_voxels"_a = 1)
       .def(
           "mesh",
           [](const TsdfVolume& self, float min_weight) {

@@ -8,7 +8,7 @@ pytest.importorskip(
     "mental_map_agent.adapters._slam_bridge", reason="C++ bridge not built", exc_type=ImportError
 )
 
-from mental_map_agent.envs.keydoor_world import LockedDoor  # noqa: E402
+from mental_map_agent.envs.cube_world import middle  # noqa: E402
 from mental_map_agent.nav.config import load_yaml  # noqa: E402
 from mental_map_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
 from mental_map_agent.runner import (  # noqa: E402
@@ -19,22 +19,22 @@ from mental_map_agent.runner import (  # noqa: E402
 )
 
 
-def panel_depth(panel: LockedDoor, pose: np.ndarray, k: np.ndarray, shape) -> np.ndarray:
-    """z-depth of an axis-aligned doorway panel along each pixel's ray."""
+def panel_depth(panel, pose: np.ndarray, k: np.ndarray, shape) -> np.ndarray:
+    """z-depth of an axis-aligned door panel along each pixel's ray."""
     rows, cols = np.mgrid[: shape[0], : shape[1]]
     rays = np.stack([(cols - k[0, 2]) / k[0, 0], (rows - k[1, 2]) / k[1, 1], np.ones(shape)], -1)
     rays = rays @ pose[:3, :3].T
-    thin, wide = (0, 2) if panel.size[0] < panel.size[2] else (2, 0)
+    low = middle(panel) - panel.size / 2 - pose[:3, 3]
+    high = middle(panel) + panel.size / 2 - pose[:3, 3]
     with np.errstate(divide="ignore", invalid="ignore"):
-        z = (panel.pos[thin] - pose[thin, 3]) / rays[..., thin]
-        hit = pose[:3, 3] + rays * z[..., None]
-        inside = (np.abs(hit[..., wide] - panel.pos[wide]) < panel.size[wide] / 2) & (
-            (hit[..., 1] > 0) & (hit[..., 1] < panel.size[1])
-        )
-    return np.where(inside & (z > 0), z, np.inf)
+        near, far = np.sort([low / rays, high / rays], axis=0)
+    enter, leave = near.max(axis=-1), far.min(axis=-1)
+    return np.where((enter < leave) & (enter > 0), enter, np.inf)
 
 
-def test_transient_phantom_door_triggers_recovery():
+# A door in a wall and one in the floor or ceiling.
+@pytest.mark.parametrize("seed, vertical", [(105, False), (107, True)])
+def test_transient_phantom_door_triggers_recovery(seed, vertical):
     config = load_yaml(CONFIG_DIR / "miniworld_slam.yaml")
     warm_up()
     loop = make_miniworld_loop(config)
@@ -52,7 +52,8 @@ def test_transient_phantom_door_triggers_recovery():
 
     env.render_camera = corrupted
     policy = HeuristicPolicy(**config["policy"])
-    result = EpisodeRunner(loop, policy).run(3, config["max_steps"])
+    result = EpisodeRunner(loop, policy).run(seed, config["max_steps"])
+    assert (env.locked_doorway.axis == 1) == vertical
     assert len(phantom_frames) == 75, "the artifact was never exercised"
     assert result.success and result.collisions == 0
     assert result.steps > phantom_frames[-1], "success must come after the artifact clears"

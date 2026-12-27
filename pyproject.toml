@@ -14,7 +14,7 @@ dependencies = [
   "numpy>=2.0",
   "opencv-python-headless>=4.10",
   "pyyaml>=6.0",
-  "rerun-sdk>=0.24",
+  "rerun-sdk>=0.47",
 ]
 
 [project.optional-dependencies]

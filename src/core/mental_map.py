@@ -2,18 +2,20 @@
 
 This is the only state the navigation stack and decision policies may read.
 Adapters write it; nothing here knows which simulator or sensor produced it.
+Maps have two axes for walking agents or three for flying ones; a cell always
+has as many indices as its map has axes.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
-from typing import Dict, Iterator, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-Cell = Tuple[int, int]
+Cell = Tuple[int, ...]
 
 
 class CellState(IntEnum):
@@ -60,43 +62,51 @@ class AgentState:
     yaw_rad: float
     cardinal_dir: Optional[int]  # 0=E, 1=S, 2=W, 3=N (None in continuous 3D)
     inventory: Optional[Tuple[EntityType, int]] = None  # (type, color)
+    pitch_rad: float = 0.0  # Camera elevation, up positive.
 
 
 @dataclass
 class MentalMapState:
-    occ: np.ndarray  # shape (W, H), dtype=int8
-    cell_size: float  # 1.0 in MiniGrid; e.g. 0.05..0.10 m in 3D
-    origin_world_xy: Tuple[float, float]  # world (x, y) of the center of cell (0, 0)
+    occ: np.ndarray  # shape (W, H) or (W, H, D), dtype=int8
+    cell_size: float  # 1.0 in MiniGrid; e.g. 0.05..0.15 m in 3D
+    origin_world: Tuple[float, ...]  # World position of the center of cell (0, 0[, 0]).
     entities: Dict[Cell, SemanticEntity] = field(default_factory=dict)
     agent: Optional[AgentState] = None
     step_count: int = 0
     # Entity the task instruction asks for, as (type, color); None means "reach
     # any GOAL". Comes from the instruction, never from simulator state.
     objective: Optional[Tuple[EntityType, int]] = None
+    # World positions where something was glimpsed but not identified.
+    unidentified: List[Tuple[float, ...]] = field(default_factory=list)
 
     @classmethod
     def empty(
         cls,
-        shape: Tuple[int, int],
+        shape: Tuple[int, ...],
         cell_size: float = 1.0,
-        origin_world_xy: Tuple[float, float] = (0.0, 0.0),
+        origin_world: Optional[Tuple[float, ...]] = None,
     ) -> "MentalMapState":
         occ = np.full(shape, CellState.UNKNOWN, dtype=np.int8)
-        return cls(occ=occ, cell_size=cell_size, origin_world_xy=origin_world_xy)
+        return cls(occ, cell_size, origin_world or (0.0,) * len(shape))
 
-    def world_to_grid(self, wx: float, wy: float) -> Cell:
-        ox, oy = self.origin_world_xy
-        return (
-            math.floor((wx - ox) / self.cell_size + 0.5),
-            math.floor((wy - oy) / self.cell_size + 0.5),
+    @property
+    def ndim(self) -> int:
+        return self.occ.ndim
+
+    def world_to_grid(self, *point: float) -> Cell:
+        """Cell containing a world point given by one coordinate per map axis."""
+        return tuple(
+            math.floor((p - o) / self.cell_size + 0.5)
+            for p, o in zip(point, self.origin_world, strict=True)
         )
 
-    def grid_to_world(self, gx: int, gy: int) -> Tuple[float, float]:
-        ox, oy = self.origin_world_xy
-        return ox + gx * self.cell_size, oy + gy * self.cell_size
+    def grid_to_world(self, *cell: int) -> Tuple[float, ...]:
+        return tuple(
+            o + c * self.cell_size for c, o in zip(cell, self.origin_world, strict=True)
+        )
 
     def in_bounds(self, cell: Cell) -> bool:
-        return 0 <= cell[0] < self.occ.shape[0] and 0 <= cell[1] < self.occ.shape[1]
+        return all(0 <= c < size for c, size in zip(cell, self.occ.shape))
 
     def cell_state(self, cell: Cell) -> CellState:
         """State of a cell; anything outside the array is unobserved."""
@@ -126,9 +136,9 @@ class MentalMapState:
             return cell
 
         shape = list(self.occ.shape)
-        shift = [0, 0]
+        shift = [0] * self.ndim
         index = list(cell)
-        for axis in range(2):
+        for axis in range(self.ndim):
             while not 0 <= index[axis] < shape[axis]:
                 if index[axis] < 0:
                     shift[axis] += shape[axis]
@@ -136,23 +146,49 @@ class MentalMapState:
                 shape[axis] *= 2
 
         grown = np.full(shape, CellState.UNKNOWN, dtype=np.int8)
-        w, h = self.occ.shape
-        dx, dy = shift
-        grown[dx : dx + w, dy : dy + h] = self.occ
+        grown[tuple(slice(d, d + n) for d, n in zip(shift, self.occ.shape))] = self.occ
         self.occ = grown
-        self.origin_world_xy = (
-            self.origin_world_xy[0] - dx * self.cell_size,
-            self.origin_world_xy[1] - dy * self.cell_size,
+        self._reindex(shift)
+        return tuple(index)
+
+    def _reindex(self, shift: Sequence[int]) -> None:
+        """Move the origin and every stored index by `shift` cells."""
+        self.origin_world = tuple(
+            o - d * self.cell_size for o, d in zip(self.origin_world, shift)
         )
+        moved: Dict[Cell, SemanticEntity] = {}
+        for entity in self.entities.values():
+            entity.grid_pos = tuple(c + d for c, d in zip(entity.grid_pos, shift))
+            moved[entity.grid_pos] = entity
+        self.entities = moved
+        if self.agent is not None:
+            self.agent.grid_pos = tuple(c + d for c, d in zip(self.agent.grid_pos, shift))
 
-        if dx or dy:
-            moved: Dict[Cell, SemanticEntity] = {}
-            for (x, y), entity in self.entities.items():
-                entity.grid_pos = (entity.grid_pos[0] + dx, entity.grid_pos[1] + dy)
-                moved[(x + dx, y + dy)] = entity
-            self.entities = moved
-            if self.agent is not None:
-                x, y = self.agent.grid_pos
-                self.agent.grid_pos = (x + dx, y + dy)
+    def cropped(self, margin: int = 1) -> Tuple["MentalMapState", Cell]:
+        """The known part of the map as its own state, and where it starts.
 
-        return index[0], index[1]
+        Planning cost then follows the explored volume, not the allocated one.
+        Entities outside the crop, which nothing can reach, are left out.
+        """
+        here = self.agent.grid_pos
+        known = self.occ != CellState.UNKNOWN
+        lo, hi = [], []
+        for axis in range(self.ndim):
+            others = tuple(a for a in range(self.ndim) if a != axis)
+            hits = np.flatnonzero(known.any(axis=others))
+            first, last = (hits[0], hits[-1]) if len(hits) else (here[axis], here[axis])
+            lo.append(max(int(min(first, here[axis])) - margin, 0))
+            hi.append(min(int(max(last, here[axis])) + margin + 1, self.occ.shape[axis]))
+
+        crop = replace(
+            self,
+            occ=self.occ[tuple(slice(a, b) for a, b in zip(lo, hi))].copy(),
+            entities={
+                cell: replace(entity)
+                for cell, entity in self.entities.items()
+                if all(a <= c < b for c, a, b in zip(cell, lo, hi))
+            },
+            agent=replace(self.agent),
+        )
+        crop._reindex([-a for a in lo])
+        return crop, tuple(lo)

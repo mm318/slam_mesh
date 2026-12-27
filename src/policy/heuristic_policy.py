@@ -169,7 +169,7 @@ class HeuristicPolicy:
             for c in blockers
             if self._moves[self._identity(c.entity)] < self.max_moves_per_blocker
             and any(
-                abs(c.target_cell[0] - x) + abs(c.target_cell[1] - y) == 1 for x, y in doors
+                sum(abs(a - b) for a, b in zip(c.target_cell, door)) == 1 for door in doors
             )
         )
 

@@ -1,15 +1,16 @@
-# Phases 3 and 4: MiniWorld through a TSDF slice. Cells are 0.08 m.
+# Phases 3 and 4: a flying agent in MiniWorld, mapped by a TSDF. Cells are 0.12 m.
 env:
+  room_size: 3.6            # Side of each of the eight rooms, in metres.
+  door_probability: 0.5     # Per shared wall that does not border the goal room.
   distractor_keys: 0
 
 slam:
   pose_source: ground_truth  # Mode 3A; "basalt" selects live VIO.
   depth_source: simulator    # Mode 3A; "neural" selects Fast-FoundationStereo.
-  cell_size: 0.08
-  map_cells: 256
+  cell_size: 0.12
+  map_cells: 128
   voxel_size: 0.04
   sdf_trunc: 0.12
-  slice_z: [0.15, 1.35]
 
 # Overrides for `--live` (Mode 3B). Neural depth is the bottleneck, so integrate
 # at 2.5 Hz of simulated time; the simulation waits, it never skips intervals.
@@ -19,35 +20,38 @@ live_slam:
   map_every: 8
 
 nav:
-  connectivity: 8
-  inflate_radius: 5          # 0.40 m: 0.25 m body plus slice and pose error.
-  min_passable_radius: 4     # 0.32 m
-  soft_radius: 8
+  connectivity: 26
+  inflate_radius: 4          # 0.48 m: 0.25 m body plus grid and pose error.
+  min_passable_radius: 3     # 0.36 m
+  soft_radius: 5
   soft_weight: 1.5
-  band_penalty: 5.0
-  min_frontier_size: 8
+  band_penalty: 3.0
+  min_frontier_size: 12
+  frontier_reach: 12
   approach_unreachable: true
-  blacklist_radius: 6
+  blacklist_radius: 4
   blacklist_ttl: 400
-  interaction_min_cells: 11  # 0.88 m
-  interaction_max_cells: 13  # 1.04 m; the arm reaches 1.4 m.
+  interaction_min_cells: 7.4   # 0.89 m
+  interaction_max_cells: 9     # 1.08 m; the arm reaches 1.4 m.
+  interaction_max_elevation_deg: 60
   interaction_settle_steps: 40
   rescan_steps: 840          # Three slow turns, outlasting transient depth artifacts.
-  drop_radius: 5
-  entity_radius: 4
-  entity_tolerance: 6
+  drop_radius: 3
+  entity_radius: 3
+  entity_tolerance: 4
   replan_period_steps: 20
 
 controller:
   max_speed: 0.5
   max_yaw_rate: 0.9
-  clearance_cells: 4
-  entity_radius: 4
+  max_pitch_rate: 0.9
+  clearance_cells: 3
+  entity_radius: 3
 
 policy:
   alpha: 0.5
-  epsilon: 10.0
+  epsilon: 7.0
   stickiness: 0.15
-  same_frontier_cells: 10
+  same_frontier_cells: 7
 
-max_steps: 4000              # Control steps at 20 Hz.
+max_steps: 8000              # Control steps at 20 Hz.
