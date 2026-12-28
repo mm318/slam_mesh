@@ -380,13 +380,18 @@ def make_minigrid_loop(
 
 
 def make_miniworld_loop(
-    config: Dict[str, Any], config_dir: FilePath = CONFIG_DIR, sink: Optional[Any] = None
+    config: Dict[str, Any],
+    config_dir: FilePath = CONFIG_DIR,
+    sink: Optional[Any] = None,
+    raycast: bool = False,
 ) -> AgentLoop:
+    """`raycast` swaps rendering and the TSDF for the fast training stand-in."""
     from .adapters.miniworld_slam_adapter import MiniWorldSLAMAdapter, SlamConfig
+    from .adapters.raycast_adapter import RayCastAdapter
     from .envs.cube_world import CubeWorld
     from .nav.controller import FlightController
 
-    adapter = MiniWorldSLAMAdapter(
+    adapter = (RayCastAdapter if raycast else MiniWorldSLAMAdapter)(
         CubeWorld(**config.get("env", {})), SlamConfig.from_dict(config["slam"]), config_dir
     )
     adapter.sink = sink
@@ -429,7 +434,9 @@ def main() -> None:
         "--live", action="store_true",
         help="miniworld: Basalt poses and Fast-FoundationStereo depth (Mode 3B)",
     )
-    parser.add_argument("--policy", type=FilePath, help="learned-policy checkpoint")
+    parser.add_argument(
+        "--policy", type=FilePath, help="checkpoint from `train` (2D) or `train_explorer` (3D)"
+    )
     parser.add_argument("--rrd", type=FilePath, help="record the episodes to this Rerun file")
     parser.add_argument("--json", type=FilePath, help="write the summary to this file")
     args = parser.parse_args()
@@ -448,10 +455,12 @@ def main() -> None:
 
         sink = RerunSink(args.rrd, three_d=three_d)
 
-    if args.policy and three_d:
-        parser.error("--policy needs --backend minigrid: learned policies read 2D maps only")
     policy: DecisionPolicy = HeuristicPolicy(**config.get("policy", {}))
-    if args.policy:
+    if args.policy and three_d:
+        from .policy.explorer import LearnedExplorer
+
+        policy = LearnedExplorer.load(args.policy, **config.get("policy", {}))
+    elif args.policy:
         from .policy.learned_policy import LearnedPolicy
 
         policy = LearnedPolicy.load(args.policy)

@@ -13,7 +13,7 @@ contracts the code relies on and how to verify changes. Defaults live in
 | Decisions | `src/policy/` | `MentalMapState` and candidates |
 | Perception and actuation | `src/adapters/` | one environment's sensors |
 | Environments | `src/envs/` | simulator |
-| Loop, benchmark, training | `src/runner.py`, `src/macro_env.py`, `src/train.py` | all of the above |
+| Loop, benchmark, training | `src/runner.py`, `src/macro_env.py`, `src/train*.py` | all of the above |
 | 3D bridge | `cpp/` | companion `slam_mesh` sources, read-only |
 
 `core`, `nav`, and `policy` never import an environment, adapter, or simulator;
@@ -27,7 +27,7 @@ view, into the map or a policy.
 
 - `occ[x, y]` (2D) or `occ[x, y, z]` (3D) holds `CellState`, and a cell has as many
   indices as the map has axes. Core, navigation, and policy code must work for
-  both; only the learned policy is 2D. Cell centers sit at
+  both; each learned policy is for one of them. Cell centers sit at
   `origin_world + index * cell_size`.
   The map grows on demand, which can renumber every cell, so convert with
   `world_to_grid`/`grid_to_world` and never cache an index across a step
@@ -126,7 +126,7 @@ view, into the map or a policy.
   this score took 1574 (difference 143, standard error 44) and always taking the
   nearest frontier 1628 (89, 45).
 
-### Learned policy
+### Learned policy, 2D
 
 - Reward is the terminal reward minus 0.002 per primitive step, with
   `gamma = 1` per macro step. Discounting per decision distorts the trade-off
@@ -134,6 +134,33 @@ view, into the map or a policy.
 - `OptionFilter` hides an object that was just put down until the map or a door
   changes. Training and inference must share it; the scorer itself is memoryless.
 - Evaluation seeds start at 1,000,000,000 and are never trained on.
+
+### Learned explorer, 3D
+
+- `LearnedExplorer` keeps the heuristic's rules for goals, doors, and keys and
+  learns only which frontier to head for, as a correction to the heuristic's log
+  score. Untrained it makes the heuristic's choices, and a test holds it to that.
+- A choice stands until the map has grown by `CommittedExplorer.NEWS` cells.
+  Without this, trained policies alternated between two frontiers forever in up to
+  3.5% of episodes. Sampling hides that in training, so judge the greedy policy.
+- On 100 unseen seeds with `--tsdf`, 393k decisions of training took 1578 steps
+  against the heuristic's 1741 (difference 163, standard error 52), all solved
+  without collisions. That snapshot was trained before the rule above existed.
+  Training on to 1M did not help: validate the snapshots and take the best.
+- It trains on `RayCastAdapter`, which replaces only rendering and the TSDF and
+  runs about seven times faster. The two must rank policies alike: on the seeds
+  under "Exploration score" their step counts correlate at 0.80-0.85 and the three
+  scores come out in the same order, 4-6% faster overall. Recheck that after
+  changing either. Report results from the TSDF pipeline (`--tsdf`), not from the
+  ray-cast one.
+- The critic also sees `RayCastAdapter.shortest_finish`, which is ground truth.
+  It exists only in training; nothing that chooses a frontier may read it.
+- `--jepa WEIGHT` adds `Foresight`, an auxiliary loss that predicts how the map's
+  latent changes by the next decision. It lives outside `ExplorerNet`, so
+  checkpoints of both variants load alike and start from the same weights for a
+  given seed.
+- Tune on seeds from 1000100000 and keep those from 1000000000, the default of
+  `--evaluate`, for the final comparison.
 
 ### Companion pipeline
 
