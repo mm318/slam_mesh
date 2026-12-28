@@ -9,7 +9,7 @@ from typing import Dict, List, Tuple
 import numpy as np
 from numba import njit
 
-from ..core.mental_map import Cell, CellState
+from ..core.mental_map import Cell, CellState, shifted
 from .astar import layered
 
 _FREE = int(CellState.FREE)
@@ -114,6 +114,61 @@ def detect_frontiers(
     return frontiers
 
 
+def ray_directions(ndim: int, count: int) -> np.ndarray:
+    """(count, 3) unit vectors spread evenly over a circle (2D) or sphere (3D)."""
+    index = np.arange(count) + 0.5
+    if ndim == 2:
+        angle = 2 * np.pi * index / count
+        return np.stack([np.cos(angle), np.sin(angle), np.zeros(count)], axis=1)
+    height = 1 - 2 * index / count  # Fibonacci lattice.
+    around = np.pi * (1 + math.sqrt(5)) * index
+    radius = np.sqrt(1 - height**2)
+    return np.stack([radius * np.cos(around), radius * np.sin(around), height], axis=1)
+
+
+@njit(cache=True)
+def _unseen_volume(occ, start, directions, view_range, depth, power):
+    """Unknown volume along rays from `start`, in cells.
+
+    A ray ends at structure, at `view_range`, or after `depth` unknown cells;
+    beyond that nothing suggests that there is space at all. Each sample stands
+    for the shell area r**power it covers. Outside the grid is unknown.
+    """
+    w, h, d = occ.shape
+    total = 0.0
+    for i in range(len(directions)):
+        dx, dy, dz = directions[i]
+        unknown = 0
+        for r in range(1, view_range + 1):
+            x = int(np.floor(start[0] + r * dx + 0.5))
+            y = int(np.floor(start[1] + r * dy + 0.5))
+            z = int(np.floor(start[2] + r * dz + 0.5))
+            if 0 <= x < w and 0 <= y < h and 0 <= z < d:
+                value = occ[x, y, z]
+                if value == _FREE:
+                    continue
+                if value != _UNKNOWN:
+                    break
+            unknown += 1
+            total += float(r) ** power
+            if unknown == depth:
+                break
+    return total
+
+
+def unseen_volume(occ: np.ndarray, cell: Cell, view_range: int, depth: int) -> float:
+    """Roughly how many unknown cells someone at `cell` could see."""
+    directions = _RAYS[occ.ndim]
+    solid = (2 if occ.ndim == 2 else 4) * math.pi / len(directions)
+    start = np.array([*cell, 0][:3], dtype=np.float64)
+    return solid * _unseen_volume(
+        layered(occ), start, directions, view_range, depth, occ.ndim - 1
+    )
+
+
+_RAYS = {2: ray_directions(2, 64), 3: ray_directions(3, 256)}
+
+
 def unknown_neighbors(occ: np.ndarray, cell: Cell) -> List[Cell]:
     """Face neighbors of `cell` that have never been observed."""
     neighbors = [
@@ -149,6 +204,9 @@ class FrontierBlacklist:
 
     def prune(self, step: int) -> None:
         self._expiry = {c: e for c, e in self._expiry.items() if step < e}
+
+    def shift(self, offset: Cell) -> None:
+        self._expiry = {shifted(c, offset): e for c, e in self._expiry.items()}
 
     def clear(self) -> None:
         self._expiry.clear()

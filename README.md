@@ -39,6 +39,20 @@ cmake --build build/bridge --parallel 4
 Use `-DWITH_SLAM=OFF` to build only the TSDF, which needs OpenVDB and the
 VDBFusion sources but no tracking or GPU runtime.
 
+### Export the depth model
+
+Needed for `--live` only. Depth runs on half-size images, so it needs its own
+export of the companion's Fast-FoundationStereo checkpoint:
+
+```bash
+uv venv build/export-venv && source build/export-venv/bin/activate
+uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+uv pip install -r /path/to/slam_mesh/scripts/export-requirements.txt
+python /path/to/slam_mesh/scripts/export_ffs_onnx.py --device cpu \
+  --checkpoint /path/to/checkpoint.pth \
+  --width 320 --height 256 --max-disp 96 --output build/depth/320x256
+```
+
 ### Run
 
 ```bash

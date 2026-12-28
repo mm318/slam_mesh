@@ -58,11 +58,10 @@ class MotionController(Protocol):
         ...
 
     def scan_action(self, state: MentalMapState) -> Any:
-        """Look around when no target is available."""
-        ...
+        """Look around in place, without a target or without tracking.
 
-    def turn_action(self) -> Any:
-        """Turn in place without relying on the pose, which may be stale."""
+        Position and yaw may be stale; only the pitch can be relied on.
+        """
         ...
 
 

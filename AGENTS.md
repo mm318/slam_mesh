@@ -29,8 +29,10 @@ view, into the map or a policy.
   indices as the map has axes. Core, navigation, and policy code must work for
   both; only the learned policy is 2D. Cell centers sit at
   `origin_world + index * cell_size`.
-  The map grows on demand, so convert with `world_to_grid`/`grid_to_world` and
-  never cache an index across a step.
+  The map grows on demand, which can renumber every cell, so convert with
+  `world_to_grid`/`grid_to_world` and never cache an index across a step
+  (`AgentLoop._follow_growth` renumbers its own). It must grow before free space
+  reaches its edge: no frontier exists there, and objects beyond it are dropped.
 - Keys, balls, and boxes block paths even where `occ` says FREE. Use
   `occupied_by_entities` before planning.
 - MiniGrid draws the carried object on the agent's own tile. That tile is not a
@@ -83,11 +85,21 @@ view, into the map or a policy.
 - Ground-truth pose and simulator depth are explicit modes (3A). `--live` (3B)
   uses Basalt and Fast-FoundationStereo. Never fall back from one to the other,
   or from the GPU to the CPU, without being asked.
+- The depth network sees half-size images (`depth_model_size`); Basalt sees full
+  ones. Export with `--max-disp` scaled like the width, so the nearest measurable
+  depth stays the same. `ReducedStereo` scales evenly and enlarges depth without
+  blending, which would invent surfaces between an edge and its background.
+- Small images make the network pave over a hatch seen at a shallow angle, which
+  hides the only way on; up to 512x384 it still does. `images_agree` therefore
+  drops depths that the full images contradict, leaving the space unknown and
+  worth another look. It only ever removes depth.
 - Basalt is never initialized from ground truth. `CubeWorld` reports
   collisions for evaluation only.
 - Poses that fail the health check are never fused. They may steer the agent for
-  `coast_steps`; after that `localized` is false, and the loop only turns in place
-  until tracking returns. Never drive on a stale pose.
+  `coast_steps`; after that `localized` is false, and the loop only looks around in
+  place until tracking returns. Never drive on a stale pose. Only the pitch stays
+  current, from gravity: the camera must leave a blank ceiling or floor, which
+  turning alone does not do.
 - After an interaction the agent holds still while forced integrations carve the
   removed key or door out of the TSDF.
 - An entity is removed only after it is missing from views that should show it,
@@ -98,6 +110,21 @@ view, into the map or a policy.
   merge into one large door centered between them.
 - A clipped or partly hidden object is evidence that something is there, never that
   a known object is gone.
+- A ray that ends beyond `depth_range` has no surface worth mapping, but the way to
+  it is empty: it clears space up to `carve_range`. Dropping such rays leaves an
+  opened door on the map whenever the wall behind it is out of range, and the agent
+  then explores everything else before it tries the doorway again.
+
+### Exploration score
+
+- `HeuristicPolicy.utility` is `gain**alpha / (path + turn + epsilon)`. In 3D the
+  gain is `unseen_volume`, unknown space in view from the frontier; without
+  `view_range_cells`, as in 2D, it is the frontier's size.
+- Steps vary far more between seeds than between scores. Compare on the same
+  seeds, tune and test on different ones, and expect to need about 100. On seeds
+  100-123, 200-223, and 600-651, against 1716 steps for size and distance alone,
+  this score took 1574 (difference 143, standard error 44) and always taking the
+  nearest frontier 1628 (89, 45).
 
 ### Learned policy
 

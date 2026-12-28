@@ -1,5 +1,7 @@
 #include "tsdf_volume.hpp"
 
+#include <openvdb/math/DDA.h>
+#include <openvdb/math/Ray.h>
 #include <openvdb/tree/LeafManager.h>
 
 #include <algorithm>
@@ -25,10 +27,38 @@ void TsdfVolume::clear() {
                                                    space_carving_);
 }
 
+void TsdfVolume::carve(const std::vector<Eigen::Vector3d>& free_ends,
+                       const Eigen::Vector3d& origin) {
+  auto& tsdf = *volume_->tsdf_;
+  auto distances = tsdf.getUnsafeAccessor();
+  auto weights = volume_->weights_->getUnsafeAccessor();
+  const openvdb::Vec3R eye(origin.x(), origin.y(), origin.z());
+
+  for (const auto& end : free_ends) {
+    const Eigen::Vector3d along = end - origin;
+    openvdb::Vec3R direction(along.x(), along.y(), along.z());
+    direction.normalize();
+    const auto ray = openvdb::math::Ray<float>(eye, direction, 0.0f,
+                                               float(along.norm()))
+                         .worldToIndex(tsdf);
+    openvdb::math::DDA<decltype(ray)> dda(ray);
+    do {
+      const auto voxel = dda.voxel();
+      const float weight = weights.getValue(voxel);
+      const float mean = distances.getValue(voxel);
+      distances.setValue(voxel, (mean * weight + sdf_trunc_) / (weight + 1));
+      weights.setValue(voxel, weight + 1);
+    } while (dda.step());
+  }
+}
+
 void TsdfVolume::integrate(const std::vector<Eigen::Vector3d>& points,
+                           const std::vector<Eigen::Vector3d>& free_ends,
                            const Eigen::Vector3d& origin) {
-  if (points.empty()) return;
-  volume_->Integrate(points, origin, [](float) { return 1.0f; });
+  if (points.empty() && free_ends.empty()) return;
+  if (!points.empty())
+    volume_->Integrate(points, origin, [](float) { return 1.0f; });
+  carve(free_ends, origin);
 
   // VDBFusion averages without bound, so a long-observed door would take as
   // many frames to disappear as it was visible. Capping the weight turns the

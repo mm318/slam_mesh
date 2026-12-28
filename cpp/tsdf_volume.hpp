@@ -26,7 +26,9 @@ class TsdfVolume {
   TsdfVolume(float voxel_size, float sdf_trunc, bool space_carving,
              float max_weight);
 
+  // `free_ends` close rays known to be empty that far, without a surface there.
   void integrate(const std::vector<Eigen::Vector3d>& points,
+                 const std::vector<Eigen::Vector3d>& free_ends,
                  const Eigen::Vector3d& origin);
 
   // Writes one state per cell, x-major: -1 unknown, 0 free, 1 obstacle.
@@ -39,6 +41,9 @@ class TsdfVolume {
   size_t activeVoxels() const { return volume_->tsdf_->activeVoxelCount(); }
 
  private:
+  void carve(const std::vector<Eigen::Vector3d>& free_ends,
+             const Eigen::Vector3d& origin);
+
   float voxel_size_, sdf_trunc_;
   bool space_carving_;
   float max_weight_;

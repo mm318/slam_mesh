@@ -7,7 +7,7 @@ import json
 import math
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path as FilePath
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -23,7 +23,7 @@ from .core.candidate import (
     Plan,
     occupied_by_entities,
 )
-from .core.mental_map import AgentState, Cell, CellState, EntityType, MentalMapState
+from .core.mental_map import AgentState, Cell, CellState, EntityType, MentalMapState, shifted
 from .nav.astar import DIMENSIONS, Path, plan_path
 from .nav.config import NavConfig, load_yaml
 from .nav.controller import MiniGridController, MotionController
@@ -230,12 +230,13 @@ class AgentLoop:
             self._settling -= 1
             return self._execute(self.controller.hold_action())
         if not self.adapter.localized:
-            # Never drive on a stale pose. Turning brings new features into view,
-            # and a target that keeps costing us tracking is given up.
+            # Never drive on a stale pose. Looking around, not just turning at the
+            # present pitch, brings features into view: a plain ceiling has none
+            # in any direction. A target that keeps costing tracking is given up.
             if not self._blind:
                 self._blind = True
                 self._count_attempt()
-            return self._execute(self.controller.turn_action())
+            return self._execute(self.controller.scan_action(self.state))
         self._blind = False
 
         look_at = None
@@ -254,12 +255,29 @@ class AgentLoop:
         return self._execute(action)
 
     def _execute(self, action: Any) -> StepOutcome:
+        origin = self.state.origin_world
         outcome = self.adapter.step(action)
+        if self.state.origin_world != origin:
+            self._follow_growth(origin)
         self._target_age += 1
         self.path = self.controller.advance(self.state, self.path)
         if self.sink is not None:
             self.sink.log_step(self.state)
         return outcome
+
+    def _follow_growth(self, origin: Tuple[float, ...]) -> None:
+        """The map grew below its old origin: renumber every remembered cell."""
+        size = self.state.cell_size
+        offset = tuple(round((a - b) / size) for a, b in zip(origin, self.state.origin_world))
+        self.path = [shifted(cell, offset) for cell in self.path]
+        if self.target is not None:
+            cell = shifted(self.target.target_cell, offset)
+            self.target = replace(self.target, target_cell=cell)
+        self._known = [(*what, shifted(cell, offset)) for *what, cell in self._known]
+        self._attempts = Counter(
+            {(mode, shifted(cell, offset)): n for (mode, cell), n in self._attempts.items()}
+        )
+        self.generator.blacklist.shift(offset)
 
     def _count_attempt(self) -> None:
         """Blacklist a target whose interaction keeps having no effect."""
@@ -336,7 +354,10 @@ def warm_up() -> None:
         state = MentalMapState.empty((8,) * ndim)
         state.occ[(slice(2, 6),) * ndim] = CellState.FREE
         state.agent = AgentState(start, (2.0, 2.0, 0.0), 0.0, 0)
-        config = NavConfig(connectivity=connectivity, inflate_radius=1, soft_radius=1)
+        config = NavConfig(
+            connectivity=connectivity, inflate_radius=1, soft_radius=1, view_range_cells=2,
+            unseen_depth_cells=1,
+        )
         CandidateGenerator(config).generate(state)
         plan_path(state.occ, start, goal, connectivity=connectivity)
         touches_solid(state.occ, [goal], 1)

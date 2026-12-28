@@ -38,12 +38,14 @@ class HeuristicPolicy:
         stickiness: float = 0.15,
         same_frontier_cells: float = 2.0,
         max_moves_per_blocker: int = 3,
+        turn_cost: float = 0.0,
     ):
         self.alpha = alpha
         self.epsilon = epsilon
         self.stickiness = stickiness
         self.same_frontier_cells = same_frontier_cells
         self.max_moves_per_blocker = max_moves_per_blocker
+        self.turn_cost = turn_cost
         self.reset()
 
     def reset(self) -> None:
@@ -63,14 +65,34 @@ class HeuristicPolicy:
             self._moves[self._identity(choice.entity)] += 1
         return choice
 
-    def utility(self, frontier: Candidate) -> float:
-        value = frontier.frontier_size**self.alpha / (frontier.path_len + self.epsilon)
-        if (
-            self._active_frontier is not None
-            and math.dist(frontier.target_cell, self._active_frontier) <= self.same_frontier_cells
-        ):
+    def utility(self, state: MentalMapState, frontier: Candidate) -> float:
+        gain = frontier.frontier_size if frontier.unseen is None else frontier.unseen
+        cost = frontier.path_len + self._turn_towards(state, frontier.target_cell)
+        value = gain**self.alpha / (cost + self.epsilon)
+        if self.is_active(frontier.target_cell):
             value *= 1.0 + self.stickiness
         return value
+
+    def is_active(self, cell: Cell) -> bool:
+        """Whether `cell` belongs to the frontier chosen last, allowing for map jitter."""
+        return (
+            self._active_frontier is not None
+            and math.dist(cell, self._active_frontier) <= self.same_frontier_cells
+        )
+
+    def _turn_towards(self, state: MentalMapState, cell: Cell) -> float:
+        """Path cells the agent could cover while turning to face `cell`."""
+        agent = state.agent
+        if not self.turn_cost or cell == agent.grid_pos:
+            return 0.0
+        dx, dy, *rest = (float(b - a) for a, b in zip(agent.grid_pos, cell))
+        yaw = abs(math.remainder(math.atan2(dy, dx) - agent.yaw_rad, 2 * math.pi))
+        pitch = abs(math.atan2(rest[0], math.hypot(dx, dy)) - agent.pitch_rad) if rest else 0.0
+        return self.turn_cost * max(yaw, pitch)
+
+    def explore(self, state: MentalMapState, frontiers: List[Candidate]) -> Optional[Candidate]:
+        """Which of the frontiers (at least one) to head for."""
+        return max(frontiers, key=lambda c: (self.utility(state, c), c.target_cell))
 
     def _choose(self, state: MentalMapState, candidates: List[Candidate]) -> Optional[Candidate]:
         by_kind = {kind: [c for c in candidates if c.kind == kind] for kind in
@@ -119,7 +141,7 @@ class HeuristicPolicy:
 
         # 4. Explore.
         if by_kind[FRONTIER]:
-            return max(by_kind[FRONTIER], key=lambda c: (self.utility(c), c.target_cell))
+            return self.explore(state, by_kind[FRONTIER])
 
         # 5. Deadlock recovery.
         return self._recover(state, by_kind[CLEAR_BLOCKER], drop)

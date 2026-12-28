@@ -10,7 +10,7 @@ import numpy as np
 
 from ..nav.astar import DIMENSIONS, DistanceField, Path, flood_fill
 from ..nav.config import NavConfig
-from ..nav.frontiers import Frontier, FrontierBlacklist, detect_frontiers
+from ..nav.frontiers import Frontier, FrontierBlacklist, detect_frontiers, unseen_volume
 from ..nav.inflation import ball, inflate_obstacles, soft_cost_map, squared_clearance
 from .mental_map import (
     MOVABLE_TYPES,
@@ -20,6 +20,7 @@ from .mental_map import (
     EntityType,
     MentalMapState,
     SemanticEntity,
+    shifted,
 )
 
 GOAL = "GOAL"
@@ -48,6 +49,7 @@ class Candidate:
     interaction_mode: str
     entity: Optional[SemanticEntity] = None
     frontier_size: int = 0
+    unseen: Optional[float] = None  # Unknown cells in view from a frontier, if estimated.
 
 
 @dataclass
@@ -74,10 +76,6 @@ class Plan:
         if candidate.interaction_mode != NAVIGATE:
             path.append(candidate.target_cell)
         return path
-
-
-def shifted(cell: Cell, offset: Cell) -> Cell:
-    return tuple(c + d for c, d in zip(cell, offset))
 
 
 def occupied_by_entities(state: MentalMapState, radius: int = 0) -> np.ndarray:
@@ -198,7 +196,15 @@ class CandidateGenerator:
         if stand is None or self._blacklisted(state, plan, target):
             return
         steps = round(float(plan.field.cost[stand])) + (mode != NAVIGATE)
-        plan.candidates.append(Candidate(kind, target, steps, mode, entity, frontier_size))
+        cfg = self.config
+        unseen = None
+        if frontier_size and cfg.view_range_cells:
+            unseen = unseen_volume(
+                state.occ, stand, cfg.view_range_cells, cfg.unseen_depth_cells
+            )
+        plan.candidates.append(
+            Candidate(kind, target, steps, mode, entity, frontier_size, unseen)
+        )
         plan.stands.append(stand)
 
     def _blacklisted(self, state: MentalMapState, plan: Plan, cell: Cell) -> bool:

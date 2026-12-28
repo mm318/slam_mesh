@@ -163,6 +163,18 @@ def test_map_growth_preserves_world_coordinates():
     assert state.entities[moved].grid_pos == moved
 
 
+def test_map_grows_only_where_free_space_reaches_the_edge():
+    state = MentalMapState.empty((8, 8, 8))
+    state.occ[2:6, 2:6, 2:6] = CellState.FREE
+    state.occ[:, 0] = CellState.OBSTACLE  # A wall at the edge hides nothing.
+    state.grow_past_free_edges()
+    assert state.occ.shape == (8, 8, 8)
+    state.occ[0, 4, 4] = state.occ[4, 4, 7] = CellState.FREE
+    state.grow_past_free_edges()
+    assert state.occ.shape == (16, 8, 16)
+    assert state.occ[8, 4, 4] == state.occ[12, 4, 7] == CellState.FREE
+
+
 def test_world_grid_round_trip():
     state = MentalMapState.empty((40, 30), cell_size=0.1, origin_world=(-2.0, -1.5))
     for cell in [(0, 0), (7, 3), (39, 29)]:

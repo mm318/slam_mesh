@@ -26,6 +26,11 @@ class NavConfig:
     # Split frontiers that extend further than this from their first cell (0 =
     # never). In 3D they would otherwise merge into one around the whole view.
     frontier_reach: int = 0
+    # Estimate the unknown volume in view from each frontier: how far one can see
+    # (0 = no estimate; frontiers count by size), and how much unknown space to
+    # assume at most along a line of sight.
+    view_range_cells: int = 0
+    unseen_depth_cells: int = 0
     # When no frontier is reachable, offer vantage points on blocked ones and on
     # opened doors: with noisy depth, looking again may clear a false obstacle.
     approach_unreachable: bool = False

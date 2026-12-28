@@ -1,6 +1,7 @@
 """Loop behavior that only shows with continuous motion and noisy maps."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -181,7 +182,7 @@ def test_opened_door_that_seals_up_again_is_revisited():
 
 def test_lost_tracking_stops_driving_and_is_not_a_livelock():
     loop = make_loop()
-    step, commands = loop.adapter.step, []
+    step, commands, pitches = loop.adapter.step, [], []
 
     def blind_step(action):
         blind = not loop.adapter.localized
@@ -189,15 +190,20 @@ def test_lost_tracking_stops_driving_and_is_not_a_livelock():
         outcome = step(action)
         if blind:
             commands.append(action)
-            loop.state.agent = agent  # The last known pose goes stale.
-        loop.adapter.localized = not 40 <= loop.state.step_count < 100
+            # The last known pose goes stale, except for the pitch.
+            pitches.append(loop.state.agent.pitch_rad)
+            loop.state.agent = replace(agent, pitch_rad=pitches[-1])
+        loop.adapter.localized = not 40 <= loop.state.step_count < 160
+        if loop.state.step_count == 40:
+            loop.state.agent.pitch_rad = 1.2  # Facing a blank ceiling.
         return outcome
 
     loop.adapter.step = blind_step
-    result = EpisodeRunner(loop, HeuristicPolicy()).run(max_steps=200)
-    assert result.steps == 200 and not result.oscillated
-    assert len(commands) == 60
+    result = EpisodeRunner(loop, HeuristicPolicy()).run(max_steps=250)
+    assert result.steps == 250 and not result.oscillated
+    assert len(commands) == 120
     assert all(not c.moves and c.yaw_rate != 0 for c in commands)
+    assert pitches[0] > 1.0 and min(map(abs, pitches)) < 0.1, "it must look elsewhere"
 
 
 def test_target_that_keeps_costing_tracking_is_given_up():
@@ -261,3 +267,22 @@ def test_tilting_in_place_is_not_a_livelock():
     loop.state.occ[ceiling] = CellState.UNKNOWN
     result = EpisodeRunner(loop, HeuristicPolicy()).run(max_steps=30)
     assert result.steps == 30 and not result.oscillated
+
+
+def test_target_survives_growth_of_the_map():
+    goal = (30, 50, LEVEL)
+    loop = make_loop(entity(EntityType.GOAL, 1, goal))
+    plan = loop.plan()
+    loop.commit(plan, next(c for c in plan.candidates if c.kind == GOAL), NO_TARGET)
+    loop.generator.blacklist.add((40, 40, LEVEL), 0)
+    route = [loop.state.grid_to_world(*cell) for cell in loop.path]
+
+    step = loop.adapter.step
+    loop.adapter.step = lambda action: (loop.state.ensure_contains((-1, 90, 0)), step(action))[1]
+    loop.act()
+    assert loop.state.occ.shape == (200, 160, 24)
+    assert loop.replan_reason() is None, "nothing changed but the numbering"
+    assert loop.target.target_cell == (130, 50, LEVEL)
+    assert loop.generator.blacklist.contains((140, 40, LEVEL), 1)
+    left = [loop.state.grid_to_world(*cell) for cell in loop.path]
+    np.testing.assert_allclose(left, route[-len(left):])

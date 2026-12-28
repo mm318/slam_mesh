@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from mental_map_agent.core.mental_map import CellState
 from mental_map_agent.nav.frontiers import (
@@ -6,6 +7,7 @@ from mental_map_agent.nav.frontiers import (
     detect_frontiers,
     frontier_mask,
     unknown_neighbors,
+    unseen_volume,
 )
 from mental_map_agent.nav.inflation import inflate_obstacles
 
@@ -106,3 +108,31 @@ def test_reach_splits_large_frontiers_without_losing_cells():
     parts = detect_frontiers(occ, occ, reach=6)
     assert len(parts) > 1 and sum(p.size for p in parts) == whole.size
     assert all(np.ptp(p.cells, axis=0).max() <= 12 for p in parts)
+
+
+@pytest.mark.parametrize("ndim", [2, 3])
+def test_unseen_volume_prefers_an_opening_to_a_leftover_corner(ndim):
+    occ = np.full((40,) * ndim, CellState.UNKNOWN, dtype=np.int8)
+    room = (slice(5, 26),) * ndim
+    occ[room] = CellState.OBSTACLE
+    occ[(slice(6, 25),) * ndim] = CellState.FREE
+    middle = (15,) * ndim
+    assert unseen_volume(occ, middle, 29, 15) == 0, "closed room"
+
+    corner = occ.copy()
+    corner[(slice(6, 9),) * ndim] = CellState.UNKNOWN  # Hidden, but walled in.
+    pocket = unseen_volume(corner, (10,) * ndim, 29, 15)
+    assert 0 < pocket <= 3**ndim * 2
+
+    opening = occ.copy()
+    opening[(25, *(slice(12, 19),) * (ndim - 1))] = CellState.FREE
+    beyond = unseen_volume(opening, (24, *middle[1:]), 29, 15)
+    assert beyond > 10 * pocket
+
+
+@pytest.mark.parametrize("ndim", [2, 3])
+def test_unseen_volume_measures_cells_up_to_the_assumed_depth(ndim):
+    occ = np.full((9,) * ndim, CellState.UNKNOWN, dtype=np.int8)
+    for depth in (10, 14):  # Beyond the grid is unknown as well.
+        volume = np.pi * depth**2 if ndim == 2 else 4 / 3 * np.pi * depth**3
+        assert unseen_volume(occ, (4,) * ndim, 40, depth) == pytest.approx(volume, rel=0.2)

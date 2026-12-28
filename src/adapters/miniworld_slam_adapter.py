@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
@@ -30,6 +30,7 @@ from ..nav.frontiers import cluster_cells
 from ..nav.inflation import ball
 from .base_adapter import StepOutcome
 from .semantics import CameraView, ColorShapeDetector, SemanticTracker
+from .stereo_depth import ReducedStereo
 
 _COLOR_INDEX = {"red": 0, "green": 1, "blue": 2, "purple": 3, "yellow": 4}
 # Rotates the simulator's Y-up world into the map's Z-up world.
@@ -45,6 +46,10 @@ class SlamConfig:
     # compiled-model cache. Used only by the live sources.
     companion_config: str = "../../slam_mesh/params/habitat-sim/pipeline.yaml"
     migraphx_cache: str = "../build/migraphx-cache"
+    # Depth network and its input size (width, height), as exported. An empty
+    # path selects the companion's own model, which takes full camera images.
+    depth_model: str = ""
+    depth_model_size: Tuple[int, int] = (640, 480)
     pose_timeout_ms: int = 2000
     # Up close a door panel shows too few features to track. Poses stay usable
     # for control, never for mapping, on inertial data alone for this long: 5 s,
@@ -75,6 +80,10 @@ class SlamConfig:
     min_observed_voxels: int = 9  # Of a cell's voxels, to call it known.
     pixel_stride: int = 6
     depth_range: Tuple[float, float] = (0.25, 5.0)
+    # Surfaces beyond the range are not mapped, but the way to them is empty at
+    # least this far. Without this, an opened door stays on the map whenever the
+    # wall behind it is out of range.
+    carve_range: float = 4.0
 
     warmup_steps: int = 20  # Stationary, for gravity initialization.
     scan_yaw_rate: float = 0.8  # Initial full turn; 0 disables it.
@@ -110,6 +119,11 @@ def align_world(first_camera: np.ndarray) -> np.ndarray:
     out[:3, :3] = [[c, -s, 0], [s, c, 0], [0, 0, 1]]
     out[:3, 3] = -out[:3, :3] @ first_camera[:3, 3]
     return out
+
+
+def pitch_of(camera: np.ndarray) -> float:
+    """Elevation of the viewing direction in the Z-up world, in radians."""
+    return math.asin(float(np.clip(camera[2, 2], -1, 1)))
 
 
 def despeckle(occ: np.ndarray, min_cells: int) -> np.ndarray:
@@ -157,7 +171,29 @@ class MiniWorldSLAMAdapter:
         if self.live or config.depth_source == "neural":
             self.pipeline = self._pipeline_config(config_dir)
         if config.depth_source == "neural":
-            self.neural = _slam_bridge.NeuralDepth(self.pipeline)
+            self.reduced = ReducedStereo(
+                (self.rig.width, self.rig.height), config.depth_model_size,
+                self.intrinsics[0, 0] * self.rig.baseline_m,
+            )
+            self.neural = _slam_bridge.NeuralDepth(self._depth_config(config_dir))
+
+    def _depth_config(self, config_dir: Path):
+        """The pipeline as the depth network sees it, through smaller images."""
+        pipeline = self._pipeline_config(config_dir)
+        camera, scale = pipeline.camera, self.reduced.scale
+        camera.width, camera.height = self.config.depth_model_size
+        camera.fx, camera.fy = camera.fx * scale, camera.fy * scale
+        camera.cx, camera.cy = camera.width / 2, camera.height / 2
+        camera.z_max = 2 * self.config.depth_range[1]  # Keep far pixels, for carving.
+        if self.config.depth_model:
+            model = (config_dir / self.config.depth_model).resolve()
+            if not model.is_file():
+                raise FileNotFoundError(
+                    f"Depth model {model} is missing; see README.md, 'Export the depth model'"
+                )
+            pipeline.model = str(model)
+        pipeline.validate()
+        return pipeline
 
     def _pipeline_config(self, config_dir: Path):
         pipeline = self.bridge.PipelineConfig.load(
@@ -327,6 +363,10 @@ class MiniWorldSLAMAdapter:
         )
         if self.localized:
             self._pose = estimate.pose
+        elif self.state.agent is not None and np.isfinite(estimate.pose).all():
+            # Gravity keeps the pitch right long after the position has drifted,
+            # and looking around for features needs it.
+            self.state.agent.pitch_rad = pitch_of(estimate.pose)
         if not estimate.healthy:
             return None
         for frame in self._frames:
@@ -345,7 +385,7 @@ class MiniWorldSLAMAdapter:
             yaw_rad=math.atan2(forward[1], forward[0]),
             cardinal_dir=None,
             inventory=self._inventory(),
-            pitch_rad=math.asin(float(np.clip(forward[2], -1, 1))),
+            pitch_rad=pitch_of(self._pose),
         )
         last = self._visited[-1] if self._visited else None
         if last is None or math.dist(last, position) > self.config.cell_size / 2:
@@ -373,14 +413,21 @@ class MiniWorldSLAMAdapter:
             return
         self._skipped = 0
         self._integrated_pose = frame.pose
+        self.state.grow_past_free_edges()
+        self._integrate(frame)
+
+    def _integrate(self, frame: _Frame) -> None:
+        cfg = self.config
         if self.neural is not None:
-            frame.depth = self.neural.estimate(frame.left[..., ::-1], frame.right[..., ::-1])
+            frame.depth = self.reduced.estimate(
+                self.neural.estimate, frame.left[..., ::-1], frame.right[..., ::-1]
+            )
 
         # Shift the sampling lattice each time so sparse rays cover everything.
         phase = self.integrations % (cfg.pixel_stride**2)
         self.volume.integrate(
             frame.depth, self.intrinsics, frame.pose, *cfg.depth_range, cfg.pixel_stride,
-            (phase // cfg.pixel_stride, phase % cfg.pixel_stride),
+            (phase // cfg.pixel_stride, phase % cfg.pixel_stride), cfg.carve_range,
         )
         self.integrations += 1
 
@@ -416,11 +463,16 @@ class MiniWorldSLAMAdapter:
 
     def _mark_doors(self) -> None:
         """Label the obstacle cells that belong to a detected door panel."""
-        occ = self.state.occ
+        for window in self._door_windows():
+            window[window == CellState.OBSTACLE] = CellState.CLOSED_DOOR
+
+    def _door_windows(self) -> Iterator[np.ndarray]:
+        """Views of the occupancy around each confirmed door."""
         for track in self.tracker.tracks:
             if track.entity_type != EntityType.DOOR or track.hits < self.tracker.persistence:
                 continue
             cell = self.state.world_to_grid(*track.position)
             reach = math.ceil((track.extent / 2 + self.config.sdf_trunc) / self.config.cell_size)
-            window = occ[tuple(slice(max(c - reach, 0), max(c + reach + 1, 0)) for c in cell)]
-            window[window == CellState.OBSTACLE] = CellState.CLOSED_DOOR
+            yield self.state.occ[
+                tuple(slice(max(c - reach, 0), max(c + reach + 1, 0)) for c in cell)
+            ]

@@ -30,23 +30,34 @@ py::array_t<Scalar> toArray(const std::vector<Row>& rows) {
   return out;
 }
 
+struct Rays {
+  std::vector<Eigen::Vector3d> points;     // On surfaces within range.
+  std::vector<Eigen::Vector3d> free_ends;  // Towards surfaces beyond it.
+};
+
 // Unproject every `stride`-th pixel, starting at `offset`, into the world.
-std::vector<Eigen::Vector3d> worldPoints(
-    const py::detail::unchecked_reference<float, 2>& depth,
-    const Eigen::Matrix3d& K, const Eigen::Matrix4d& pose, double z_min,
-    double z_max, int stride, std::pair<int, int> offset) {
-  std::vector<Eigen::Vector3d> points;
+// Surfaces beyond `z_max` are too uncertain to map, but still show that the way
+// there is empty; such rays end at depth `carve_to`, or are dropped if it is 0.
+Rays worldRays(const py::detail::unchecked_reference<float, 2>& depth,
+               const Eigen::Matrix3d& K, const Eigen::Matrix4d& pose,
+               double z_min, double z_max, int stride,
+               std::pair<int, int> offset, double carve_to) {
+  Rays rays;
   const Eigen::Matrix3d R = pose.block<3, 3>(0, 0);
   const Eigen::Vector3d t = pose.block<3, 1>(0, 3);
   for (py::ssize_t v = offset.first; v < depth.shape(0); v += stride)
     for (py::ssize_t u = offset.second; u < depth.shape(1); u += stride) {
-      const double z = depth(v, u);
-      if (!std::isfinite(z) || z < z_min || z > z_max) continue;
-      points.push_back(R * Eigen::Vector3d((u - K(0, 2)) * z / K(0, 0),
-                                           (v - K(1, 2)) * z / K(1, 1), z) +
-                       t);
+      double z = depth(v, u);
+      if (!std::isfinite(z) || z < z_min) continue;
+      const bool beyond = z > z_max;
+      if (beyond && carve_to <= 0) continue;
+      if (beyond) z = carve_to;
+      (beyond ? rays.free_ends : rays.points)
+          .push_back(R * Eigen::Vector3d((u - K(0, 2)) * z / K(0, 0),
+                                         (v - K(1, 2)) * z / K(1, 1), z) +
+                     t);
     }
-  return points;
+  return rays;
 }
 
 #ifdef WITH_SLAM
@@ -74,20 +85,23 @@ PYBIND11_MODULE(_slam_bridge, m) {
           [](TsdfVolume& self, const DepthImage& depth,
              const Eigen::Matrix3d& K, const Eigen::Matrix4d& pose,
              double z_min, double z_max, int stride,
-             std::pair<int, int> offset) {
+             std::pair<int, int> offset, double carve_to) {
+            if (carve_to > z_max)
+              throw std::invalid_argument("carve_to must not exceed z_max");
             if (stride < 1 || offset.first < 0 || offset.second < 0)
               throw std::invalid_argument("Invalid pixel sampling");
             if (!pose.allFinite())
               throw std::invalid_argument("Camera pose is not finite");
             const auto view = depth.unchecked<2>();
             py::gil_scoped_release release;
-            const auto points =
-                worldPoints(view, K, pose, z_min, z_max, stride, offset);
-            self.integrate(points, pose.block<3, 1>(0, 3));
-            return points.size();
+            const auto rays = worldRays(view, K, pose, z_min, z_max, stride,
+                                        offset, carve_to);
+            self.integrate(rays.points, rays.free_ends, pose.block<3, 1>(0, 3));
+            return rays.points.size();
           },
           "depth"_a, "intrinsics"_a, "pose"_a, "z_min"_a, "z_max"_a,
-          "stride"_a = 1, "offset"_a = std::pair<int, int>(0, 0))
+          "stride"_a = 1, "offset"_a = std::pair<int, int>(0, 0),
+          "carve_to"_a = 0.0)
       .def(
           "occupancy",
           [](const TsdfVolume& self, const Eigen::Vector3d& origin,

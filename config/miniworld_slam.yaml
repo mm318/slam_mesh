@@ -12,11 +12,14 @@ slam:
   voxel_size: 0.04
   sdf_trunc: 0.12
 
-# Overrides for `--live` (Mode 3B). Neural depth is the bottleneck, so integrate
-# at 2.5 Hz of simulated time; the simulation waits, it never skips intervals.
+# Overrides for `--live` (Mode 3B). Neural depth is the bottleneck, so it works on
+# half-size images, which Basalt does not, and integrates at 2.5 Hz of simulated
+# time; the simulation waits, it never skips intervals.
 live_slam:
   pose_source: basalt
   depth_source: neural
+  depth_model: ../build/depth/320x256/fast_foundationstereo.onnx
+  depth_model_size: [320, 256]
   map_every: 8
 
 nav:
@@ -28,6 +31,8 @@ nav:
   band_penalty: 3.0
   min_frontier_size: 12
   frontier_reach: 12
+  view_range_cells: 29       # 3.5 m
+  unseen_depth_cells: 15     # 1.8 m, half a room.
   approach_unreachable: true
   blacklist_radius: 4
   blacklist_ttl: 400
@@ -49,8 +54,9 @@ controller:
   entity_radius: 3
 
 policy:
-  alpha: 0.5
+  alpha: 0.25                # Mostly by distance, preferring large unseen volumes.
   epsilon: 7.0
+  turn_cost: 4.6             # Cells per radian: 0.5 m/s against 0.9 rad/s.
   stickiness: 0.15
   same_frontier_cells: 7
 

@@ -18,6 +18,10 @@ import numpy as np
 Cell = Tuple[int, ...]
 
 
+def shifted(cell: Cell, offset: Cell) -> Cell:
+    return tuple(c + d for c, d in zip(cell, offset))
+
+
 class CellState(IntEnum):
     UNKNOWN = -1
     FREE = 0
@@ -151,6 +155,15 @@ class MentalMapState:
         self._reindex(shift)
         return tuple(index)
 
+    def grow_past_free_edges(self) -> None:
+        """Grow wherever free space reaches the edge; there is more to explore there."""
+        for axis in range(self.ndim):
+            for high in (False, True):
+                if (np.take(self.occ, -int(high), axis=axis) == CellState.FREE).any():
+                    beyond = [0] * self.ndim
+                    beyond[axis] = self.occ.shape[axis] if high else -1
+                    self.ensure_contains(tuple(beyond))
+
     def _reindex(self, shift: Sequence[int]) -> None:
         """Move the origin and every stored index by `shift` cells."""
         self.origin_world = tuple(
@@ -158,11 +171,11 @@ class MentalMapState:
         )
         moved: Dict[Cell, SemanticEntity] = {}
         for entity in self.entities.values():
-            entity.grid_pos = tuple(c + d for c, d in zip(entity.grid_pos, shift))
+            entity.grid_pos = shifted(entity.grid_pos, shift)
             moved[entity.grid_pos] = entity
         self.entities = moved
         if self.agent is not None:
-            self.agent.grid_pos = tuple(c + d for c, d in zip(self.agent.grid_pos, shift))
+            self.agent.grid_pos = shifted(self.agent.grid_pos, shift)
 
     def cropped(self, margin: int = 1) -> Tuple["MentalMapState", Cell]:
         """The known part of the map as its own state, and where it starts.

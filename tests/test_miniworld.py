@@ -25,6 +25,7 @@ from mental_map_agent.adapters.semantics import (  # noqa: E402
     SemanticTracker,
 )
 from mental_map_agent.core.mental_map import (  # noqa: E402
+    AgentState,
     CellState,
     EntityType,
     MentalMapState,
@@ -81,6 +82,37 @@ def test_removed_geometry_is_carved_out():
     row = occupancy(volume)[:, 30, 20]
     assert (row[13:46] == CellState.FREE).all()
     assert CellState.OBSTACLE in row[49:52]
+
+
+def test_surfaces_out_of_range_still_clear_the_way_to_them():
+    """An opened door must vanish even if the wall behind it is too far to map."""
+    far = np.full((240, 320), 7.0, dtype=np.float32)
+    rows = {}
+    for carve_to in (0.0, 4.0):
+        volume = bridge.TsdfVolume(0.05, 0.15, True, 12.0)
+        carve(volume, 2.0, times=60)
+        for _ in range(8):
+            volume.integrate(far, K, FORWARD, 0.1, 5.0, 2, carve_to=carve_to)
+        rows[carve_to] = occupancy(volume)[:, 30, 20]
+    assert CellState.OBSTACLE in rows[0.0][29:32]
+    assert (rows[4.0][13:48] == CellState.FREE).all()
+    assert (rows[4.0][52:] == CellState.UNKNOWN).all()  # Nothing is claimed beyond.
+    with pytest.raises(ValueError, match="carve_to"):
+        volume.integrate(far, K, FORWARD, 0.1, 5.0, 2, carve_to=6.0)
+
+
+def test_opened_door_leaves_a_passable_doorway():
+    """Seeds whose doorway used to stay blocked, with the goal in plain view."""
+    warm_up()
+    config = load_yaml(CONFIG_DIR / "miniworld_slam.yaml")
+    loop = make_miniworld_loop(config)
+    policy = HeuristicPolicy(**{**config["policy"], "alpha": 0.5})
+    result = EpisodeRunner(loop, policy).run(110, 3000)
+    loop.adapter.close()
+    opening = result.decisions.index("DOOR_OPEN_ACTION")
+    after = result.decisions[opening:]
+    assert result.success and result.collisions == 0
+    assert set(after) <= {"DOOR_OPEN_ACTION", "GOAL"}
 
 
 def test_despeckle_keeps_thin_walls():
@@ -365,9 +397,11 @@ def test_unhealthy_poses_steer_briefly_but_are_never_fused():
     adapter.live = True
     adapter._pose, adapter._unhealthy, adapter.tracking_lost_steps = None, 0, 0
     adapter._frames = [_Frame(t, None, None, None, None) for t in (1, 2)]
+    adapter.state = MentalMapState.empty((4,) * 3)
+    adapter.state.agent = AgentState((0,) * 3, (0.0,) * 3, 0.0, None, pitch_rad=1.2)
 
     def localize(healthy, x=0.0, speed=0.1):
-        pose = np.eye(4)
+        pose = FORWARD.copy()
         pose[0, 3] = x
         estimate = SimpleNamespace(healthy=healthy, pose=pose, speed=speed, timestamp_ns=1)
         adapter.session = SimpleNamespace(wait_pose=lambda *_: estimate)
@@ -379,6 +413,7 @@ def test_unhealthy_poses_steer_briefly_but_are_never_fused():
         assert adapter.localized and adapter._pose[0, 3] == x
     assert localize(False, 1.4) is None
     assert not adapter.localized and adapter._pose[0, 3] == 1.3
+    assert adapter.state.agent.pitch_rad == 0, "gravity still tells the pitch"
     assert localize(True, 1.5) is not None and adapter.localized
     assert localize(False, 9.0, speed=5.0) is None and not adapter.localized
     assert adapter.tracking_lost_steps == 5
