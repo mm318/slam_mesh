@@ -457,8 +457,11 @@ def main() -> None:
 
     policy: DecisionPolicy = HeuristicPolicy(**config.get("policy", {}))
     if args.policy and three_d:
+        import torch
+
         from .policy.explorer import LearnedExplorer
 
+        torch.set_num_threads(1)  # More threads make some decisions take over 100 ms.
         policy = LearnedExplorer.load(args.policy, **config.get("policy", {}))
     elif args.policy:
         from .policy.learned_policy import LearnedPolicy
