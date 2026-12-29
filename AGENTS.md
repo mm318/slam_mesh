@@ -14,7 +14,7 @@ contracts the code relies on and how to verify changes. Defaults live in
 | Perception and actuation | `src/adapters/` | one environment's sensors |
 | Environments | `src/envs/` | simulator |
 | Loop, benchmark, training | `src/runner.py`, `src/macro_env.py`, `src/train*.py` | all of the above |
-| 3D bridge | `cpp/` | companion `slam_mesh` sources, read-only |
+| 3D bridge | `cpp/` | the `slam_mesh/` submodule's sources, read-only |
 
 `core`, `nav`, and `policy` never import an environment, adapter, or simulator;
 `tests/test_heuristic_e2e.py` enforces this. Success, collisions, and reward are
@@ -165,8 +165,17 @@ view, into the map or a policy.
 
 ### Companion pipeline
 
-`cpp/` compiles the `slam_mesh` sources in place. Do not edit that checkout from
-here. MIGraphX caches go to `build/migraphx-cache` in this repository.
+- `slam_mesh/` is a submodule: the `main` branch of this same repository, at a
+  pinned commit. Do not edit it here; change `main`, then run
+  `git submodule update --remote slam_mesh`, rebuild, rerun the 3D tests, and
+  commit the new pin. Its URL is relative, so it is fetched the way this
+  repository was.
+- `cpp/` compiles its `src/runtime` sources in place. Of its superbuild only the
+  targets `vdbfusion_source` and `basalt_ep` are needed, never Habitat or OGRE.
+  Both land in its ignored `build/` and `install/` folders.
+- `-DSLAM_MESH_ROOT=` builds against another built checkout. The setting stays in
+  `build/bridge` until changed.
+- MIGraphX caches go to `build/migraphx-cache` in this repository.
 
 ## Verification
 

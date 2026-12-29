@@ -1,0 +1,5 @@
+[submodule "slam_mesh"]
+	path = slam_mesh
+	url = ../slam_mesh.git
+	branch = main
+	shallow = true

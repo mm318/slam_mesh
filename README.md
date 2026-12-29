@@ -2,83 +2,113 @@
 
 An embodied agent that builds a persistent map from partial egocentric views,
 explores with frontiers and A*, and solves key/door/goal tasks. The same planner
-and policy run on 2D MiniGrid and, through a live TSDF, on a 3D MiniWorld cube
-of rooms that the agent flies through.
+runs on 2D MiniGrid and, through a live TSDF, on a 3D MiniWorld cube of rooms that
+the agent flies through.
 
-## 2D quickstart
+These steps start from an empty Ubuntu 26.04 machine. Only step 5 needs a GPU.
+
+## 1. Install the tools
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 
 ```bash
-uv venv --python 3.12 .venv && source .venv/bin/activate
-uv pip install -e ".[dev]"
-python -m mental_map_agent.runner --episodes 50
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  build-essential cmake git libboost-iostreams-dev libeigen3-dev libopenvdb-dev \
+  libtbb-dev libegl1 libgl1 libglu1-mesa
 ```
 
-Add `--rrd runs/demo.rrd` and open the file with `rerun runs/demo.rrd` to watch
-the map, frontiers, path, and decisions.
-
-## 3D
-
-The world is a 2x2x2 cube of rooms. Openings sit at random places on shared
-walls, floors, and ceilings, and some rooms may be sealed off. The goal room is
-behind a locked door. The seed determines the layout; there is no scene file,
-[cube_world.py](src/envs/cube_world.py) builds it.
-
-### Build the 3D bridge
-
-The TSDF, visual-inertial tracking, and stereo depth come from a built checkout
-of the companion `slam_mesh` pipeline (its `main` branch), expected next to this
-one. Its sources are compiled in place and never modified.
+## 2. Fetch
 
 ```bash
-uv pip install -e ".[sim3d]"
-cmake -S cpp -B build/bridge -DPython_EXECUTABLE="$(which python)" \
-  -DSLAM_MESH_ROOT=/path/to/slam_mesh
+git clone --single-branch --branch agent-training --recurse-submodules \
+  https://github.com/mm318/slam_mesh.git mental-map-agent
+cd mental-map-agent
+```
+
+The submodule `slam_mesh/` is the companion reconstruction pipeline, the `main`
+branch of the same repository. If the folder is empty, run
+`git submodule update --init`.
+
+## 3. Build
+
+```bash
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install -e ".[dev,sim3d,learn]" --extra-index-url https://download.pytorch.org/whl/cpu
+
+cmake -S slam_mesh -B slam_mesh/build
+cmake --build slam_mesh/build --target vdbfusion_source
+cmake -S cpp -B build/bridge -DWITH_SLAM=OFF
+cmake --build build/bridge --parallel 4
+
+pytest tests
+```
+
+## 4. Run
+
+```bash
+# 2D: the MiniGrid benchmark
+python -m mental_map_agent.runner --episodes 50
+
+# 3D: exact pose and depth from the simulator, with the trained policy
+python -m mental_map_agent.runner --backend miniworld --episodes 1 \
+  --policy models/pick_393216.pt --rrd runs/3d.rrd
+```
+
+Open the recording with `rerun runs/3d.rrd` to watch the map, frontiers, path, and
+decisions. Without `--policy` a hand-written heuristic chooses the frontiers. The
+seed (`--seed`) determines the rooms, doors, and objects; there is no scene file,
+[cube_world.py](src/envs/cube_world.py) builds them.
+
+## 5. Run with live SLAM
+
+Basalt tracks the pose and Fast-FoundationStereo estimates depth, on an AMD GPU
+with [ROCm](https://rocm.docs.amd.com/projects/install-on-linux/en/latest/) 7.14.1
+in `/opt/rocm`. Add both to the build:
+
+```bash
+sudo apt-get install -y --no-install-recommends \
+  libfmt-dev libonnxruntime-dev libopencv-dev libyaml-cpp-dev nlohmann-json3-dev patchelf
+python slam_mesh/scripts/install_amd_runtime.py
+cmake --build slam_mesh/build --target basalt_ep --parallel 4
+cmake -S cpp -B build/bridge -DWITH_SLAM=ON
 cmake --build build/bridge --parallel 4
 ```
 
-Use `-DWITH_SLAM=OFF` to build only the TSDF, which needs OpenVDB and the
-VDBFusion sources but no tracking or GPU runtime.
-
-### Export the depth model
-
-Needed for `--live` only. Depth runs on half-size images, so it needs its own
-export of the companion's Fast-FoundationStereo checkpoint:
+Download the checkpoint `23-36-37/model_best_bp2_serialize.pth` from the
+[upstream models](https://github.com/NVlabs/Fast-FoundationStereo#weights-and-trade-off)
+and export it for half-size images:
 
 ```bash
-uv venv build/export-venv && source build/export-venv/bin/activate
-uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-uv pip install -r /path/to/slam_mesh/scripts/export-requirements.txt
-python /path/to/slam_mesh/scripts/export_ffs_onnx.py --device cpu \
-  --checkpoint /path/to/checkpoint.pth \
+uv venv --python 3.12 build/export-venv
+uv pip install --python build/export-venv torch torchvision \
+  --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python build/export-venv -r slam_mesh/scripts/export-requirements.txt
+build/export-venv/bin/python slam_mesh/scripts/export_ffs_onnx.py --device cpu \
+  --checkpoint /path/to/model_best_bp2_serialize.pth \
   --width 320 --height 256 --max-disp 96 --output build/depth/320x256
 ```
 
-### Run
+Then fly. The first run compiles the depth model for the GPU, which takes a few
+minutes:
 
 ```bash
-# Exact pose and depth from the simulator (Mode 3A)
-python -m mental_map_agent.runner --backend miniworld --episodes 5 --rrd runs/3d.rrd
-
-# Basalt poses and Fast-FoundationStereo depth on the AMD GPU (Mode 3B)
-python -m mental_map_agent.runner --backend miniworld --episodes 1 --live --rrd runs/live.rrd
+python -m mental_map_agent.runner --backend miniworld --episodes 1 --live \
+  --policy models/pick_393216.pt --rrd runs/live.rrd
 ```
 
-The first `--live` run compiles the depth model for the GPU, which takes about
-five minutes; later runs load it from `build/migraphx-cache`.
-
-## Learned policy
+## 6. Train
 
 ```bash
-uv pip install -e ".[learn]" --extra-index-url https://download.pytorch.org/whl/cpu
-python -m mental_map_agent.train --out runs/ppo
-python -m mental_map_agent.train --out runs/ppo_jepa --jepa 0.5
-python -m mental_map_agent.train --evaluate runs/ppo/model.pt runs/ppo_jepa/model.pt
-
-# 3D: which frontier to explore next
-python -m mental_map_agent.train_explorer --out runs/explorer            # --resume continues
+# 3D: which frontier to explore next. Takes a few hours on 8 cores; --resume continues.
+python -m mental_map_agent.train_explorer --out runs/explorer
 python -m mental_map_agent.train_explorer --evaluate runs/explorer/model.pt --tsdf
-python -m mental_map_agent.runner --backend miniworld --policy models/pick_393216.pt  # trained weights
+
+# 2D
+python -m mental_map_agent.train --out runs/ppo
+python -m mental_map_agent.train --evaluate runs/ppo/model.pt
 ```
 
 Settings live in [config/](config). See [AGENTS.md](AGENTS.md) for the design
-contracts and verification steps.
+contracts, verification steps, and results.

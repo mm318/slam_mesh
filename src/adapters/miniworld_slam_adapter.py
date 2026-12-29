@@ -44,7 +44,7 @@ class SlamConfig:
 
     # Companion pipeline settings (Basalt and Fast-FoundationStereo) and the
     # compiled-model cache. Used only by the live sources.
-    companion_config: str = "../../slam_mesh/params/habitat-sim/pipeline.yaml"
+    companion_config: str = "../slam_mesh/params/habitat-sim/pipeline.yaml"
     migraphx_cache: str = "../build/migraphx-cache"
     # Depth network and its input size (width, height), as exported. An empty
     # path selects the companion's own model, which takes full camera images.
@@ -189,7 +189,7 @@ class MiniWorldSLAMAdapter:
             model = (config_dir / self.config.depth_model).resolve()
             if not model.is_file():
                 raise FileNotFoundError(
-                    f"Depth model {model} is missing; see README.md, 'Export the depth model'"
+                    f"Depth model {model} is missing; see README.md, 'Run with live SLAM'"
                 )
             pipeline.model = str(model)
         pipeline.validate()

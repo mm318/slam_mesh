@@ -10,9 +10,9 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# A built checkout of the companion C++20 reconstruction pipeline. Its sources
-# are compiled here unmodified; nothing is written into that tree.
-set(SLAM_MESH_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../slam_mesh" CACHE PATH "Companion pipeline checkout")
+# The companion C++20 reconstruction pipeline, a submodule. README.md builds the
+# parts used here in its own ignored folders; its sources compile unmodified.
+set(SLAM_MESH_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../slam_mesh" CACHE PATH "Companion pipeline checkout")
 option(WITH_SLAM "Build Basalt tracking and neural depth in addition to the TSDF volume" ON)
 get_filename_component(SLAM_MESH_ROOT "${SLAM_MESH_ROOT}" ABSOLUTE)
 set(VDBFUSION_SOURCE_DIR "${SLAM_MESH_ROOT}/build/upstream/vdbfusion" CACHE PATH "Pinned VDBFusion sources")
