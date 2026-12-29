@@ -77,7 +77,7 @@ python -m mental_map_agent.train --evaluate runs/ppo/model.pt runs/ppo_jepa/mode
 # 3D: which frontier to explore next
 python -m mental_map_agent.train_explorer --out runs/explorer            # --resume continues
 python -m mental_map_agent.train_explorer --evaluate runs/explorer/model.pt --tsdf
-python -m mental_map_agent.runner --backend miniworld --policy runs/explorer/model.pt
+python -m mental_map_agent.runner --backend miniworld --policy models/pick_393216.pt  # trained weights
 ```
 
 Settings live in [config/](config). See [AGENTS.md](AGENTS.md) for the design

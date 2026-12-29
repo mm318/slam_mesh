@@ -143,9 +143,10 @@ view, into the map or a policy.
 - A choice stands until the map has grown by `CommittedExplorer.NEWS` cells.
   Without this, trained policies alternated between two frontiers forever in up to
   3.5% of episodes. Sampling hides that in training, so judge the greedy policy.
-- On 100 unseen seeds with `--tsdf`, 393k decisions of training took 1578 steps
-  against the heuristic's 1741 (difference 163, standard error 52), all solved
-  without collisions. That snapshot was trained before the rule above existed.
+- `models/pick_393216.pt` is the best policy so far, after 393k decisions of
+  training. On 100 unseen seeds with `--tsdf` it took 1578 steps against the
+  heuristic's 1741 (difference 163, standard error 52), all solved without
+  collisions. It was trained before the rule above existed.
   Training on to 1M did not help: validate the snapshots and take the best.
 - It trains on `RayCastAdapter`, which replaces only rendering and the TSDF and
   runs about seven times faster. The two must rank policies alike: on the seeds
