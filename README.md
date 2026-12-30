@@ -15,7 +15,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential cmake git libboost-iostreams-dev libeigen3-dev libopenvdb-dev \
-  libtbb-dev libegl1 libgl1 libglu1-mesa
+  libtbb-dev libegl1 libgl1 libglu1-mesa python3-dev
 ```
 
 ## 2. Fetch
@@ -32,8 +32,12 @@ branch of the same repository. If the folder is empty, run
 
 ## 3. Build
 
+This uses Ubuntu's own Python, 3.14. The bridge works only with the Python version
+it was built for. After changing the version in `.venv`, rebuild it with `--fresh`
+added to `cmake -S cpp`, or CMake mixes the settings of both versions.
+
 ```bash
-uv venv --python 3.12 .venv
+uv venv --python /usr/bin/python3 .venv
 source .venv/bin/activate
 uv pip install -e ".[dev,sim3d,learn]" --extra-index-url https://download.pytorch.org/whl/cpu
 
@@ -81,7 +85,7 @@ Download the checkpoint `23-36-37/model_best_bp2_serialize.pth` from the
 and export it for half-size images:
 
 ```bash
-uv venv --python 3.12 build/export-venv
+uv venv --python /usr/bin/python3 build/export-venv
 uv pip install --python build/export-venv torch torchvision \
   --index-url https://download.pytorch.org/whl/cpu
 uv pip install --python build/export-venv -r slam_mesh/scripts/export-requirements.txt
