@@ -4,17 +4,19 @@ env:
   door_probability: 0.5     # Per shared wall that does not border the goal room.
   distractor_keys: 0
 
+# Mode 3A, exact pose and depth: the runner with `--groundtruth`, training, and tests.
 slam:
-  pose_source: ground_truth  # Mode 3A; "basalt" selects live VIO.
-  depth_source: simulator    # Mode 3A; "neural" selects Fast-FoundationStereo.
+  pose_source: ground_truth  # "basalt" selects live VIO.
+  depth_source: simulator    # "neural" selects Fast-FoundationStereo.
   cell_size: 0.12
   map_cells: 128
   voxel_size: 0.04
   sdf_trunc: 0.12
 
-# Overrides for `--live` (Mode 3B). Neural depth is the bottleneck, so it works on
-# half-size images, which Basalt does not, and integrates at 2.5 Hz of simulated
-# time; the simulation waits, it never skips intervals.
+# Mode 3B, live SLAM: the runner applies these on top of `slam` by default. Neural
+# depth is the bottleneck, so it works on half-size images, which Basalt does not,
+# and integrates at 2.5 Hz of simulated time; the simulation waits, it never skips
+# intervals.
 live_slam:
   pose_source: basalt
   depth_source: neural

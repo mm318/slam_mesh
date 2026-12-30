@@ -33,6 +33,7 @@ from cube_room_agent.core.mental_map import (  # noqa: E402
 from cube_room_agent.envs.cube_world import CELLS, ColoredKey, CubeWorld, middle  # noqa: E402
 from cube_room_agent.nav.config import load_yaml  # noqa: E402
 from cube_room_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
+from cube_room_agent import runner  # noqa: E402
 from cube_room_agent.runner import (  # noqa: E402
     CONFIG_DIR,
     EpisodeRunner,
@@ -417,3 +418,29 @@ def test_unhealthy_poses_steer_briefly_but_are_never_fused():
     assert localize(True, 1.5) is not None and adapter.localized
     assert localize(False, 9.0, speed=5.0) is None and not adapter.localized
     assert adapter.tracking_lost_steps == 5
+
+
+@pytest.mark.parametrize(
+    "flags, sources",
+    [([], ("basalt", "neural")), (["--groundtruth"], ("ground_truth", "simulator"))],
+)
+def test_runner_uses_live_slam_unless_told_otherwise(monkeypatch, flags, sources):
+    class Stop(Exception):
+        pass
+
+    def make_loop(config, *_):
+        slam = SlamConfig.from_dict(config["slam"])
+        assert (slam.pose_source, slam.depth_source) == sources
+        raise Stop
+
+    monkeypatch.setattr(runner, "make_miniworld_loop", make_loop)
+    monkeypatch.setattr("sys.argv", ["runner", "--backend", "miniworld", *flags])
+    with pytest.raises(Stop):
+        runner.main()
+
+
+def test_live_slam_needs_a_bridge_built_with_it(monkeypatch):
+    monkeypatch.delattr(bridge, "SlamSession", raising=False)
+    env = CubeWorld()
+    with pytest.raises(RuntimeError, match="--groundtruth"):
+        MiniWorldSLAMAdapter(env, SlamConfig(pose_source="basalt"), CONFIG_DIR)

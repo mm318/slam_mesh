@@ -431,8 +431,9 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0, help="first seed; episodes use seed+i")
     parser.add_argument("--config", type=FilePath, help="defaults to the backend's file in config/")
     parser.add_argument(
-        "--live", action="store_true",
-        help="miniworld: Basalt poses and Fast-FoundationStereo depth (Mode 3B)",
+        "--groundtruth", action="store_true",
+        help="miniworld: exact pose and depth from the simulator (Mode 3A) instead of live "
+        "SLAM, i.e. Basalt poses and Fast-FoundationStereo depth (Mode 3B)",
     )
     parser.add_argument(
         "--policy", type=FilePath, help="checkpoint from `train` (2D) or `train_explorer` (3D)"
@@ -445,7 +446,7 @@ def main() -> None:
     default = "miniworld_slam.yaml" if three_d else "minigrid_baseline.yaml"
     config_path = args.config or CONFIG_DIR / default
     config = load_yaml(config_path)
-    if args.live:
+    if three_d and not args.groundtruth:
         config["slam"].update(config["live_slam"])
 
     warm_up()

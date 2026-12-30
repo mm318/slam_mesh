@@ -152,6 +152,13 @@ class MiniWorldSLAMAdapter:
                 "The SLAM bridge is not built; see README.md, 'Build the 3D bridge'"
             ) from error
 
+        live = config.pose_source == "basalt" or config.depth_source == "neural"
+        if live and not hasattr(_slam_bridge, "SlamSession"):
+            raise RuntimeError(
+                "The bridge was built without SLAM; see README.md, 'Run with live SLAM', "
+                "or run with --groundtruth"
+            )
+
         self.bridge = _slam_bridge
         self.env = env
         self.config = config
@@ -189,7 +196,8 @@ class MiniWorldSLAMAdapter:
             model = (config_dir / self.config.depth_model).resolve()
             if not model.is_file():
                 raise FileNotFoundError(
-                    f"Depth model {model} is missing; see README.md, 'Run with live SLAM'"
+                    f"Depth model {model} is missing; see README.md, 'Run with live SLAM', "
+                    "or run with --groundtruth"
                 )
             pipeline.model = str(model)
         pipeline.validate()

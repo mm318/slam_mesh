@@ -82,9 +82,10 @@ view, into the map or a policy.
   `interaction_max_elevation_deg`.
 - One simulation clock in int64 nanoseconds: 200 Hz IMU, 20 Hz stereo and
   control. Slow inference slows the simulation; it never skips intervals.
-- Ground-truth pose and simulator depth are explicit modes (3A). `--live` (3B)
-  uses Basalt and Fast-FoundationStereo. Never fall back from one to the other,
-  or from the GPU to the CPU, without being asked.
+- The runner uses live SLAM (3B) by default: Basalt and Fast-FoundationStereo.
+  `--groundtruth` (3A) takes pose and depth from the simulator, as training and the
+  tests always do. Never fall back from one to the other, or from the GPU to the
+  CPU, without being asked.
 - The depth network sees half-size images (`depth_model_size`); Basalt sees full
   ones. Export with `--max-disp` scaled like the width, so the nearest measurable
   depth stays the same. `ReducedStereo` scales evenly and enlarges depth without
@@ -191,14 +192,14 @@ Benchmarks (phase gates):
 
 ```bash
 python -m cube_room_agent.runner --episodes 50                          # 2D
-python -m cube_room_agent.runner --backend miniworld --seed 10 --episodes 8  # 3A
-python -m cube_room_agent.runner --backend miniworld --seed 2 --episodes 1 --live  # 3B
+python -m cube_room_agent.runner --backend miniworld --seed 10 --episodes 8 --groundtruth  # 3A
+python -m cube_room_agent.runner --backend miniworld --seed 2 --episodes 1  # 3B
 ```
 
 - 2D: at least 98% success per environment, no oscillations, mean replan < 5 ms.
 - 3A: success with zero collisions, mean replan < 25 ms.
-- 3B: a full episode takes far longer than real time because each depth frame
-  takes seconds. Check `tracking_lost_steps` as well as success.
+- 3B: an episode takes about twice as long as real time, because the simulation
+  waits for each depth frame. Check `tracking_lost_steps` as well as success.
 
 Measure latency on an idle machine. For changes to perception or viewing, record
 with `--rrd` and inspect the map, path, and mesh in Rerun; a passing episode does
