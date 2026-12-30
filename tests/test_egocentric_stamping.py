@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from minigrid.core.constants import COLOR_TO_IDX, OBJECT_TO_IDX
 
-from mental_map_agent.adapters.minigrid_adapter import (
+from cube_room_agent.adapters.minigrid_adapter import (
     FWD_VEC,
     RIGHT_VEC,
     MiniGridAdapter,
@@ -14,7 +14,7 @@ from mental_map_agent.adapters.minigrid_adapter import (
     stamp_view,
     view_to_world,
 )
-from mental_map_agent.core.mental_map import (
+from cube_room_agent.core.mental_map import (
     AgentState,
     CellState,
     DoorState,

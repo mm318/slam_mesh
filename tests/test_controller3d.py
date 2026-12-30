@@ -5,11 +5,11 @@ import math
 import numpy as np
 import pytest
 
-from mental_map_agent.core.candidate import NAVIGATE, TOGGLE
-from mental_map_agent.core.mental_map import AgentState, CellState, MentalMapState
-from mental_map_agent.nav.astar import plan_path
-from mental_map_agent.nav.controller import FlightController
-from mental_map_agent.nav.inflation import inflate_obstacles
+from cube_room_agent.core.candidate import NAVIGATE, TOGGLE
+from cube_room_agent.core.mental_map import AgentState, CellState, MentalMapState
+from cube_room_agent.nav.astar import plan_path
+from cube_room_agent.nav.controller import FlightController
+from cube_room_agent.nav.inflation import inflate_obstacles
 
 CELL = 0.1
 DT = 0.05

@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mental-map-agent"
+name = "cube-room-agent"
 version = "0.1.0"
 description = "Mental-map frontier exploration and task-completion agent (MiniGrid to MiniWorld + live SLAM)"
 requires-python = ">=3.11"
@@ -24,17 +24,17 @@ sim3d = ["miniworld>=2.1", "pybind11>=2.13"]
 
 [tool.setuptools]
 packages = [
-  "mental_map_agent",
-  "mental_map_agent.core",
-  "mental_map_agent.adapters",
-  "mental_map_agent.envs",
-  "mental_map_agent.nav",
-  "mental_map_agent.policy",
-  "mental_map_agent.viz",
+  "cube_room_agent",
+  "cube_room_agent.core",
+  "cube_room_agent.adapters",
+  "cube_room_agent.envs",
+  "cube_room_agent.nav",
+  "cube_room_agent.policy",
+  "cube_room_agent.viz",
 ]
 
 [tool.setuptools.package-dir]
-mental_map_agent = "src"
+cube_room_agent = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -56,7 +56,7 @@ class RerunSink:
         path: Optional[Union[str, FilePath]] = None,
         spawn: bool = False,
         three_d: bool = False,
-        application_id: str = "mental_map_agent",
+        application_id: str = "cube_room_agent",
     ):
         blueprint = self._blueprint(three_d)
         rr.init(application_id, default_blueprint=blueprint)

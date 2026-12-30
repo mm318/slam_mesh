@@ -190,9 +190,9 @@ are independent, so they can run at the same time.
 Benchmarks (phase gates):
 
 ```bash
-python -m mental_map_agent.runner --episodes 50                          # 2D
-python -m mental_map_agent.runner --backend miniworld --seed 10 --episodes 8  # 3A
-python -m mental_map_agent.runner --backend miniworld --seed 2 --episodes 1 --live  # 3B
+python -m cube_room_agent.runner --episodes 50                          # 2D
+python -m cube_room_agent.runner --backend miniworld --seed 10 --episodes 8  # 3A
+python -m cube_room_agent.runner --backend miniworld --seed 2 --episodes 1 --live  # 3B
 ```
 
 - 2D: at least 98% success per environment, no oscillations, mean replan < 5 ms.

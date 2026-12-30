@@ -6,9 +6,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mental_map_agent.nav.config import load_yaml
-from mental_map_agent.policy.heuristic_policy import HeuristicPolicy
-from mental_map_agent.runner import (
+from cube_room_agent.nav.config import load_yaml
+from cube_room_agent.policy.heuristic_policy import HeuristicPolicy
+from cube_room_agent.runner import (
     CONFIG_DIR,
     MINIGRID_BENCHMARKS,
     EpisodeRunner,
@@ -60,9 +60,9 @@ def test_planning_latency_on_large_2d_grid():
     """A 256x256 replan with inflation and soft costs must stay under 25 ms."""
     import time
 
-    from mental_map_agent.core.candidate import CandidateGenerator
-    from mental_map_agent.core.mental_map import AgentState, CellState, MentalMapState
-    from mental_map_agent.nav.config import NavConfig
+    from cube_room_agent.core.candidate import CandidateGenerator
+    from cube_room_agent.core.mental_map import AgentState, CellState, MentalMapState
+    from cube_room_agent.nav.config import NavConfig
 
     warm_up()
     state = MentalMapState.empty((256, 256), cell_size=0.1)

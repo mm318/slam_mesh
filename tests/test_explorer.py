@@ -8,22 +8,22 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("miniworld")
 pytest.importorskip(
-    "mental_map_agent.adapters._slam_bridge", reason="C++ bridge not built", exc_type=ImportError
+    "cube_room_agent.adapters._slam_bridge", reason="C++ bridge not built", exc_type=ImportError
 )
 
-from mental_map_agent.core.candidate import FRONTIER, KEY_PICKUP, NAVIGATE, PICKUP  # noqa: E402
-from mental_map_agent.core.candidate import Candidate  # noqa: E402
-from mental_map_agent.core.mental_map import (  # noqa: E402
+from cube_room_agent.core.candidate import FRONTIER, KEY_PICKUP, NAVIGATE, PICKUP  # noqa: E402
+from cube_room_agent.core.candidate import Candidate  # noqa: E402
+from cube_room_agent.core.mental_map import (  # noqa: E402
     AgentState,
     CellState,
     EntityType,
     MentalMapState,
     SemanticEntity,
 )
-from mental_map_agent.envs.cube_world import ColoredKey, middle  # noqa: E402
-from mental_map_agent.nav.config import load_yaml  # noqa: E402
-from mental_map_agent.nav.controller import VelocityCommand  # noqa: E402
-from mental_map_agent.policy.explorer import (  # noqa: E402
+from cube_room_agent.envs.cube_world import ColoredKey, middle  # noqa: E402
+from cube_room_agent.nav.config import load_yaml  # noqa: E402
+from cube_room_agent.nav.controller import VelocityCommand  # noqa: E402
+from cube_room_agent.policy.explorer import (  # noqa: E402
     BLOCK,
     MAX_FRONTIERS,
     SIDE,
@@ -35,9 +35,9 @@ from mental_map_agent.policy.explorer import (  # noqa: E402
     encode,
     shortlist,
 )
-from mental_map_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
-from mental_map_agent.runner import EpisodeRunner, make_miniworld_loop, warm_up  # noqa: E402
-from mental_map_agent.train_explorer import CONFIG, ExplorationEnv  # noqa: E402
+from cube_room_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
+from cube_room_agent.runner import EpisodeRunner, make_miniworld_loop, warm_up  # noqa: E402
+from cube_room_agent.train_explorer import CONFIG, ExplorationEnv  # noqa: E402
 
 CFG = load_yaml(CONFIG)
 

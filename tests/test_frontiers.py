@@ -1,15 +1,15 @@
 import numpy as np
 import pytest
 
-from mental_map_agent.core.mental_map import CellState
-from mental_map_agent.nav.frontiers import (
+from cube_room_agent.core.mental_map import CellState
+from cube_room_agent.nav.frontiers import (
     FrontierBlacklist,
     detect_frontiers,
     frontier_mask,
     unknown_neighbors,
     unseen_volume,
 )
-from mental_map_agent.nav.inflation import inflate_obstacles
+from cube_room_agent.nav.inflation import inflate_obstacles
 
 U, F, W, D = (int(s) for s in (-1, 0, 1, 2))
 

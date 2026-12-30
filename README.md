@@ -1,4 +1,4 @@
-# Mental Map Agent
+# Cube Room Agent
 
 An embodied agent that builds a persistent map from partial egocentric views,
 explores with frontiers and A*, and solves key/door/goal tasks. The same planner
@@ -22,8 +22,8 @@ sudo apt-get install -y --no-install-recommends \
 
 ```bash
 git clone --single-branch --branch agent-training --recurse-submodules \
-  https://github.com/mm318/slam_mesh.git mental-map-agent
-cd mental-map-agent
+  https://github.com/mm318/slam_mesh.git cube-room-agent
+cd cube-room-agent
 ```
 
 The submodule `slam_mesh/` is the companion reconstruction pipeline, the `main`
@@ -49,10 +49,10 @@ pytest tests
 
 ```bash
 # 2D: the MiniGrid benchmark
-python -m mental_map_agent.runner --episodes 50
+python -m cube_room_agent.runner --episodes 50
 
 # 3D: exact pose and depth from the simulator, with the trained policy
-python -m mental_map_agent.runner --backend miniworld --episodes 1 \
+python -m cube_room_agent.runner --backend miniworld --episodes 1 \
   --policy models/pick_393216.pt --rrd runs/3d.rrd
 ```
 
@@ -94,7 +94,7 @@ Then fly. The first run compiles the depth model for the GPU, which takes a few
 minutes:
 
 ```bash
-python -m mental_map_agent.runner --backend miniworld --episodes 1 --live \
+python -m cube_room_agent.runner --backend miniworld --episodes 1 --live \
   --policy models/pick_393216.pt --rrd runs/live.rrd
 ```
 
@@ -102,12 +102,12 @@ python -m mental_map_agent.runner --backend miniworld --episodes 1 --live \
 
 ```bash
 # 3D: which frontier to explore next. Takes a few hours on 8 cores; --resume continues.
-python -m mental_map_agent.train_explorer --out runs/explorer
-python -m mental_map_agent.train_explorer --evaluate runs/explorer/model.pt --tsdf
+python -m cube_room_agent.train_explorer --out runs/explorer
+python -m cube_room_agent.train_explorer --evaluate runs/explorer/model.pt --tsdf
 
 # 2D
-python -m mental_map_agent.train --out runs/ppo
-python -m mental_map_agent.train --evaluate runs/ppo/model.pt
+python -m cube_room_agent.train --out runs/ppo
+python -m cube_room_agent.train --evaluate runs/ppo/model.pt
 ```
 
 Settings live in [config/](config). See [AGENTS.md](AGENTS.md) for the design

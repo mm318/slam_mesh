@@ -5,7 +5,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from mental_map_agent.core.candidate import (  # noqa: E402
+from cube_room_agent.core.candidate import (  # noqa: E402
     CANDIDATE_KINDS,
     FRONTIER,
     KEY_PICKUP,
@@ -13,7 +13,7 @@ from mental_map_agent.core.candidate import (  # noqa: E402
     PICKUP,
     Candidate,
 )
-from mental_map_agent.core.mental_map import (  # noqa: E402
+from cube_room_agent.core.mental_map import (  # noqa: E402
     AgentState,
     CellState,
     DoorState,
@@ -21,9 +21,9 @@ from mental_map_agent.core.mental_map import (  # noqa: E402
     MentalMapState,
     SemanticEntity,
 )
-from mental_map_agent.envs.multi_key_rooms import MultiKeyRoomsEnv  # noqa: E402
-from mental_map_agent.macro_env import MacroStepEnv  # noqa: E402
-from mental_map_agent.policy.encoding import (  # noqa: E402
+from cube_room_agent.envs.multi_key_rooms import MultiKeyRoomsEnv  # noqa: E402
+from cube_room_agent.macro_env import MacroStepEnv  # noqa: E402
+from cube_room_agent.policy.encoding import (  # noqa: E402
     CANDIDATE_FEATURES,
     MAX_CANDIDATES,
     OptionFilter,
@@ -31,10 +31,10 @@ from mental_map_agent.policy.encoding import (  # noqa: E402
     encode_map,
     shortlist,
 )
-from mental_map_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
-from mental_map_agent.policy.learned_policy import CandidateScorer, LearnedPolicy  # noqa: E402
-from mental_map_agent.runner import EpisodeRunner  # noqa: E402
-from mental_map_agent.train import make_loop  # noqa: E402
+from cube_room_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
+from cube_room_agent.policy.learned_policy import CandidateScorer, LearnedPolicy  # noqa: E402
+from cube_room_agent.runner import EpisodeRunner  # noqa: E402
+from cube_room_agent.train import make_loop  # noqa: E402
 
 
 def sample_state(size=20, agent=(4, 5)):

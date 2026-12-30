@@ -5,13 +5,13 @@ import pytest
 
 pytest.importorskip("miniworld")
 pytest.importorskip(
-    "mental_map_agent.adapters._slam_bridge", reason="C++ bridge not built", exc_type=ImportError
+    "cube_room_agent.adapters._slam_bridge", reason="C++ bridge not built", exc_type=ImportError
 )
 
-from mental_map_agent.envs.cube_world import middle  # noqa: E402
-from mental_map_agent.nav.config import load_yaml  # noqa: E402
-from mental_map_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
-from mental_map_agent.runner import (  # noqa: E402
+from cube_room_agent.envs.cube_world import middle  # noqa: E402
+from cube_room_agent.nav.config import load_yaml  # noqa: E402
+from cube_room_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
+from cube_room_agent.runner import (  # noqa: E402
     CONFIG_DIR,
     EpisodeRunner,
     make_miniworld_loop,

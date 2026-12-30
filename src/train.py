@@ -1,8 +1,8 @@
 """PPO training and held-out evaluation for the learned candidate scorer.
 
-    python -m mental_map_agent.train --out runs/ppo
-    python -m mental_map_agent.train --out runs/ppo_jepa --jepa 0.5
-    python -m mental_map_agent.train --evaluate runs/ppo/model.pt
+    python -m cube_room_agent.train --out runs/ppo
+    python -m cube_room_agent.train --out runs/ppo_jepa --jepa 0.5
+    python -m cube_room_agent.train --evaluate runs/ppo/model.pt
 """
 
 from __future__ import annotations

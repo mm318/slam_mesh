@@ -8,32 +8,32 @@ import pytest
 
 pytest.importorskip("miniworld")
 bridge = pytest.importorskip(
-    "mental_map_agent.adapters._slam_bridge", reason="C++ bridge not built", exc_type=ImportError
+    "cube_room_agent.adapters._slam_bridge", reason="C++ bridge not built", exc_type=ImportError
 )
 
-from mental_map_agent.adapters.miniworld_slam_adapter import (  # noqa: E402
+from cube_room_agent.adapters.miniworld_slam_adapter import (  # noqa: E402
     MiniWorldSLAMAdapter,
     SlamConfig,
     _Frame,
     align_world,
     despeckle,
 )
-from mental_map_agent.adapters.semantics import (  # noqa: E402
+from cube_room_agent.adapters.semantics import (  # noqa: E402
     CameraView,
     ColorShapeDetector,
     Detection,
     SemanticTracker,
 )
-from mental_map_agent.core.mental_map import (  # noqa: E402
+from cube_room_agent.core.mental_map import (  # noqa: E402
     AgentState,
     CellState,
     EntityType,
     MentalMapState,
 )
-from mental_map_agent.envs.cube_world import CELLS, ColoredKey, CubeWorld, middle  # noqa: E402
-from mental_map_agent.nav.config import load_yaml  # noqa: E402
-from mental_map_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
-from mental_map_agent.runner import (  # noqa: E402
+from cube_room_agent.envs.cube_world import CELLS, ColoredKey, CubeWorld, middle  # noqa: E402
+from cube_room_agent.nav.config import load_yaml  # noqa: E402
+from cube_room_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
+from cube_room_agent.runner import (  # noqa: E402
     CONFIG_DIR,
     EpisodeRunner,
     make_miniworld_loop,

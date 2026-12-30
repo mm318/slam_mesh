@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from mental_map_agent.adapters.stereo_depth import ReducedStereo
+from cube_room_agent.adapters.stereo_depth import ReducedStereo
 
 FOCAL_TIMES_BASELINE = 40.0  # Pixels times meters.
 

@@ -5,9 +5,9 @@ import math
 import numpy as np
 import pytest
 
-from mental_map_agent.core.mental_map import CellState
-from mental_map_agent.nav.astar import flood_fill, plan_path
-from mental_map_agent.nav.inflation import (
+from cube_room_agent.core.mental_map import CellState
+from cube_room_agent.nav.astar import flood_fill, plan_path
+from cube_room_agent.nav.inflation import (
     inflate_obstacles,
     soft_cost_map,
     squared_clearance,
@@ -180,7 +180,7 @@ def test_sealed_doorway_stays_reachable_at_a_cost():
 
 @pytest.mark.parametrize("connectivity, ndim", [(8, 2), (6, 3), (26, 3)])
 def test_bucket_flood_matches_heap_dijkstra(connectivity, ndim):
-    from mental_map_agent.nav.astar import _MOVES, _bucket_flood, _search
+    from cube_room_agent.nav.astar import _MOVES, _bucket_flood, _search
 
     rng = np.random.default_rng(1)
     for _ in range(100):

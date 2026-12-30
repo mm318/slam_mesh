@@ -5,19 +5,19 @@ from dataclasses import replace
 
 import numpy as np
 
-from mental_map_agent.adapters.base_adapter import StepOutcome
-from mental_map_agent.core.candidate import FRONTIER, GOAL
-from mental_map_agent.core.mental_map import (
+from cube_room_agent.adapters.base_adapter import StepOutcome
+from cube_room_agent.core.candidate import FRONTIER, GOAL
+from cube_room_agent.core.mental_map import (
     AgentState,
     CellState,
     EntityType,
     MentalMapState,
     SemanticEntity,
 )
-from mental_map_agent.nav.config import NavConfig
-from mental_map_agent.nav.controller import FlightController
-from mental_map_agent.policy.heuristic_policy import HeuristicPolicy
-from mental_map_agent.runner import NO_TARGET, STUCK, AgentLoop, EpisodeRunner
+from cube_room_agent.nav.config import NavConfig
+from cube_room_agent.nav.controller import FlightController
+from cube_room_agent.policy.heuristic_policy import HeuristicPolicy
+from cube_room_agent.runner import NO_TARGET, STUCK, AgentLoop, EpisodeRunner
 
 CELL = 0.08
 

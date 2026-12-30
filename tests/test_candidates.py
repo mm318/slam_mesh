@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from mental_map_agent.core import candidate as c
-from mental_map_agent.core.mental_map import (
+from cube_room_agent.core import candidate as c
+from cube_room_agent.core.mental_map import (
     AgentState,
     CellState,
     DoorState,
@@ -12,8 +12,8 @@ from mental_map_agent.core.mental_map import (
     MentalMapState,
     SemanticEntity,
 )
-from mental_map_agent.nav.config import NavConfig
-from mental_map_agent.policy.heuristic_policy import HeuristicPolicy
+from cube_room_agent.nav.config import NavConfig
+from cube_room_agent.policy.heuristic_policy import HeuristicPolicy
 
 RED, GREEN, BLUE = 0, 1, 2
 

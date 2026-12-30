@@ -1,10 +1,10 @@
 """PPO training and paired evaluation of the learned frontier choice in 3D.
 
-    python -m mental_map_agent.train_explorer --out runs/explorer
-    python -m mental_map_agent.train_explorer --out runs/explorer --resume
-    python -m mental_map_agent.train_explorer --out runs/explorer_jepa --jepa 0.5
-    python -m mental_map_agent.train_explorer --evaluate runs/explorer/model.pt
-    python -m mental_map_agent.train_explorer --evaluate runs/explorer/model.pt --tsdf
+    python -m cube_room_agent.train_explorer --out runs/explorer
+    python -m cube_room_agent.train_explorer --out runs/explorer --resume
+    python -m cube_room_agent.train_explorer --out runs/explorer_jepa --jepa 0.5
+    python -m cube_room_agent.train_explorer --evaluate runs/explorer/model.pt
+    python -m cube_room_agent.train_explorer --evaluate runs/explorer/model.pt --tsdf
 
 Training maps the world by ray casting, which is several times faster than the
 TSDF pipeline. `--tsdf` evaluates on the real one, which is what counts.
