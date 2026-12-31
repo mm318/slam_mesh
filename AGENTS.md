@@ -160,13 +160,14 @@ view, into the map or a policy.
   keys, putting a key down, and frontiers. It learns a correction to the log scores
   that `shortlist` gives the choices of the rules. Untrained it makes the rules'
   choices, and a test holds it to that. No kind of option is decided outside of it.
-- The network has no memory, so `CommittedExplorer` keeps it from going in circles.
-  A choice stands until the map has grown by `NEWS` cells, an object came or went, or
-  the agent has come no closer to it for `PATIENCE` steps.
-  One that came to nothing, or a key that was put down, waits until every other
-  option on offer was tried as often. Without these rules trained policies returned
-  to the same useless frontier forever. Sampling hides that in training, so judge
-  the greedy policy.
+- The network has no memory, so `CommittedExplorer` keeps it from going in circles. The
+  rules get the same guard: `LearnedExplorer` inherits it and overrides only `decide`,
+  so a change to the guard changes both. It needs no torch. 2D does without it.
+- With the guard, a choice stands until the map has grown by `NEWS` cells, an object came
+  or went, or the agent has come no closer to it for `PATIENCE` steps. One that came to
+  nothing, or a key that was put down, waits until every other option on offer was tried
+  as often. Without these rules trained policies returned to the same useless frontier
+  forever. Sampling hides that in training, so judge the greedy policy.
 - `drop_radius` keeps keys out of doorways and far enough from any opening for the body
   to pass between the key and the wall. A key too close seals the room behind, which
   then looks finished. Where nothing is that roomy, the roomiest place has to do.
@@ -179,8 +180,9 @@ view, into the map or a policy.
   seeds on which it was chosen -1150 (400). Both sets of seeds are used up: compare the
   next policy on later ones.
 - Average the last snapshots: single ones vary a lot.
-- Compare with `heuristic, guarded`, the rules with the same guard as the network. The
-  plain rules can swap two useless keys forever, which says nothing about training.
+- Compare with `heuristic, guarded`, which is also what the runner flies in 3D without
+  `--policy`. The plain rules, `heuristic`, can swap two useless keys forever, which
+  says nothing about training.
 - It trains on `RayCastAdapter`, which replaces only rendering and the TSDF and
   runs several times faster. The two must rank policies alike: in the former world, on
   the seeds under "Exploration score", their step counts correlated at 0.80-0.85 and

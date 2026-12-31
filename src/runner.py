@@ -30,6 +30,7 @@ from .nav.controller import MiniGridController, MotionController
 from .nav.frontiers import unknown_neighbors
 from .nav.inflation import touches_solid
 from .policy.base_policy import DecisionPolicy
+from .policy.committed_explorer import CommittedExplorer
 from .policy.heuristic_policy import HeuristicPolicy
 
 CONFIG_DIR = FilePath(__file__).resolve().parent.parent / "config"
@@ -462,7 +463,9 @@ def main() -> None:
 
         sink = RerunSink(args.rrd, three_d=three_d)
 
-    policy: DecisionPolicy = HeuristicPolicy(**config.get("policy", {}))
+    # On a large map the plain rules can swap two useless keys forever.
+    rules = CommittedExplorer if three_d else HeuristicPolicy
+    policy: DecisionPolicy = rules(**config.get("policy", {}))
     if args.policy and three_d:
         import torch
 

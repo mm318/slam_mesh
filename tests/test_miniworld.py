@@ -36,6 +36,7 @@ from cube_room_agent.core.mental_map import (  # noqa: E402
 from cube_room_agent.envs.cube_world import LOCK_COLORS, CubeWorld, middle  # noqa: E402
 from cube_room_agent.nav.config import load_yaml  # noqa: E402
 from cube_room_agent.nav.controller import VelocityCommand  # noqa: E402
+from cube_room_agent.policy.committed_explorer import CommittedExplorer  # noqa: E402
 from cube_room_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
 from cube_room_agent import runner  # noqa: E402
 from cube_room_agent.runner import (  # noqa: E402
@@ -544,7 +545,7 @@ def test_key_door_goal_with_ground_truth_pose_and_depth(seed, decoys):
     config = small_config(decoys)
     warm_up()
     loop = make_miniworld_loop(config)
-    result = EpisodeRunner(loop, HeuristicPolicy(**config["policy"])).run(seed, config["max_steps"])
+    result = EpisodeRunner(loop, CommittedExplorer(**config["policy"])).run(seed, config["max_steps"])
     assert result.success and result.collisions == 0
     kinds = [k for k in result.decisions if k not in ("FRONTIER", "NONE")]
     assert kinds.index("KEY_PICKUP") < kinds.index("DOOR_OPEN_ACTION") < kinds.index("GOAL")

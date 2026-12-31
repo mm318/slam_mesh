@@ -1,9 +1,12 @@
 """Loop behavior that only shows with continuous motion and noisy maps."""
 
 import math
+import subprocess
+import sys
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
 from cube_room_agent.adapters.base_adapter import StepOutcome
 from cube_room_agent.core.candidate import FRONTIER, GOAL
@@ -16,6 +19,8 @@ from cube_room_agent.core.mental_map import (
 )
 from cube_room_agent.nav.config import NavConfig
 from cube_room_agent.nav.controller import FlightController
+from cube_room_agent import runner
+from cube_room_agent.policy.committed_explorer import CommittedExplorer
 from cube_room_agent.policy.heuristic_policy import HeuristicPolicy
 from cube_room_agent.runner import NO_TARGET, STUCK, AgentLoop, EpisodeRunner
 
@@ -299,3 +304,32 @@ def test_target_survives_growth_of_the_map():
     assert loop.generator.blacklist.contains((140, 40, LEVEL), 1)
     left = [loop.state.grid_to_world(*cell) for cell in loop.path]
     np.testing.assert_allclose(left, route[-len(left):])
+
+
+@pytest.mark.parametrize(
+    "backend, rules", [("miniworld", CommittedExplorer), ("minigrid", HeuristicPolicy)]
+)
+def test_without_a_network_the_3d_runner_flies_the_guarded_rules(monkeypatch, backend, rules):
+    chosen = []
+
+    class Stop(Exception):
+        pass
+
+    def spy(loop, policy):
+        chosen.append(type(policy))
+        raise Stop
+
+    monkeypatch.setattr(runner, "EpisodeRunner", spy)
+    monkeypatch.setattr(runner, "warm_up", lambda: None)
+    for make in ("make_miniworld_loop", "make_minigrid_loop"):
+        monkeypatch.setattr(runner, make, lambda *args: None)
+    monkeypatch.setattr(sys, "argv", ["runner", "--backend", backend])
+    with pytest.raises(Stop):
+        runner.main()
+    assert chosen == [rules]
+
+
+def test_the_rules_need_no_torch():
+    """It is installed only for the learned policies."""
+    code = "import sys, cube_room_agent.runner; sys.exit('torch' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0

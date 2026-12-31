@@ -10,7 +10,7 @@ pytest.importorskip(
 
 from cube_room_agent.envs.cube_world import middle  # noqa: E402
 from cube_room_agent.nav.config import load_yaml  # noqa: E402
-from cube_room_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
+from cube_room_agent.policy.committed_explorer import CommittedExplorer  # noqa: E402
 from cube_room_agent.runner import (  # noqa: E402
     CONFIG_DIR,
     EpisodeRunner,
@@ -56,7 +56,7 @@ def test_transient_phantom_door_triggers_recovery(seed, vertical):
         return image, depth.astype(np.float32) if with_depth else None
 
     env.render_camera = corrupted
-    policy = HeuristicPolicy(**config["policy"])
+    policy = CommittedExplorer(**config["policy"])
     result = EpisodeRunner(loop, policy).run(seed, config["max_steps"])
     assert (env.locked[0].axis == 1) == vertical
     assert len(phantom_frames) == 75, "the artifact was never exercised"
