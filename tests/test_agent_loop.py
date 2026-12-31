@@ -180,6 +180,19 @@ def test_opened_door_that_seals_up_again_is_revisited():
     assert abs(math.remainder(agent.yaw_rad - facing, 2 * math.pi)) < 0.6
 
 
+def test_opened_door_with_a_way_through_is_not_revisited():
+    """Its center as seen can be off by a few cells, too close to the frame to fit."""
+    loop = make_loop()
+    state = loop.state
+    state.occ[60:80, 8:72, 2:22] = CellState.OBSTACLE
+    state.occ[60:75, 52:63, 7:18] = CellState.FREE  # A dead end behind the doorway.
+    door = (61, 60, LEVEL)
+    loop.generator.opened_doors.append(state.grid_to_world(*door))
+    plan = loop.plan()
+    assert not plan.field.reachable(door) and plan.field.reachable((61, 57, LEVEL))
+    assert not plan.candidates
+
+
 def test_lost_tracking_stops_driving_and_is_not_a_livelock():
     loop = make_loop()
     step, commands, pitches = loop.adapter.step, [], []

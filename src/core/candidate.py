@@ -284,7 +284,7 @@ class CandidateGenerator:
             # and with its room never seen nothing else on the map points there.
             for position in self.opened_doors:
                 cell = state.world_to_grid(*position)
-                if state.in_bounds(cell) and not plan.field.reachable(cell):
+                if state.in_bounds(cell) and not self._passable(plan, cell):
                     self._add_second_look(state, plan, cell)
 
         if not exploring():
@@ -315,6 +315,16 @@ class CandidateGenerator:
                     state, plan, FRONTIER, NAVIGATE, frontier.target, stand,
                     frontier_size=frontier.size,
                 )
+
+    def _passable(self, plan: Plan, doorway: Cell) -> bool:
+        """Whether a way leads through a doorway with its center about here.
+
+        In a tight one the center itself may be too close to the frame. If something
+        filled the doorway, no cell within the body's radius could be reached.
+        """
+        cells = ball(self.config.min_passable_radius, len(doorway)) + doorway
+        cells = cells[((cells >= 0) & (cells < plan.occ.shape)).all(axis=1)]
+        return bool(np.isfinite(plan.field.cost[tuple(cells.T)]).any())
 
     def _add_second_look(self, state: MentalMapState, plan: Plan, cell: Cell) -> None:
         """Offer to look at a known cell again; size 0 tells it from a frontier."""
@@ -361,13 +371,21 @@ class CandidateGenerator:
         """
         doors = [d.grid_pos for d in state.iter_entities(EntityType.DOOR)]
         cost = plan.field.cost
-        stands = np.argwhere(np.isfinite(cost))
-        order = np.argsort(cost[tuple(stands.T)], kind="stable")
+        near = cost <= 20.0  # Almost always enough, and sorting a whole 3D map is slow.
+        for allowed in (near, np.isfinite(cost) & ~near):
+            stands = np.argwhere(allowed)
+            order = np.argsort(cost[allowed], kind="stable")
+            if self._add_drop_from(state, plan, stands[order], doors):
+                return
+
+    def _add_drop_from(
+        self, state: MentalMapState, plan: Plan, stands: np.ndarray, doors: List[Cell]
+    ) -> bool:
         reach = round(self.config.interaction_max_cells) if self.config.drop_radius else 1
         level = (0,) * (state.ndim - 2)  # Objects are put down straight ahead.
 
-        for index in order:
-            stand = tuple(int(c) for c in stands[index])
+        for stand in stands:
+            stand = tuple(int(c) for c in stand)
             for dx, dy in _CARDINALS:
                 cell = shifted(stand, (reach * dx, reach * dy, *level))
                 if cell == state.agent.grid_pos or not self._can_drop(state, plan.occ, cell, doors):
@@ -384,7 +402,8 @@ class CandidateGenerator:
                     None,
                 )
                 self._add(state, plan, DROP_KEY, DROP, cell, stand, unlocked)
-                return
+                return True
+        return False
 
     def _can_drop(
         self, state: MentalMapState, occ: np.ndarray, cell: Cell, doors: List[Cell]
