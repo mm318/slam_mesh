@@ -95,7 +95,9 @@ class ColorShapeDetector:
         max_range_m: float = 5.0,
         door_size_m: Tuple[float, float] = (0.8, 0.55),
         door_thickness_m: float = 0.25,
+        max_size_m: float = 1.8,
         key_size_m: Tuple[float, float] = (1.0, 0.5),
+        key_min_m: float = 0.45,
         occluder_gap_m: float = 0.25,
     ):
         self.min_pixels = min_pixels
@@ -105,7 +107,12 @@ class ColorShapeDetector:
         # this for keys.
         self.door_size_m = door_size_m
         self.door_thickness_m = door_thickness_m
+        # Nothing is larger, across the corners of a door. A sliver at the border of
+        # the image can seem to be, as many of its pixels have the background's depth.
+        self.max_size_m = max_size_m
         self.key_size_m = key_size_m
+        # A key pointing at the camera shows only its tip, 0.4 m from its center.
+        self.key_min_m = key_min_m
         self.occluder_gap_m = occluder_gap_m
 
     def __call__(self, view: CameraView) -> List[Detection]:
@@ -183,13 +190,18 @@ class ColorShapeDetector:
         complete = inside and not self._occluded(view, labels, stat, index, depth[valid])
 
         longest, middle, thickness = self._sides(points)
+        if longest > self.max_size_m:
+            return None
         flat = thickness <= self.door_thickness_m
         kind = None  # Possibly just a corner of a door.
         if color == GREEN:
             kind = EntityType.GOAL
         elif flat and longest >= self.door_size_m[0] and middle >= self.door_size_m[1]:
             kind = EntityType.DOOR
-        elif complete and longest <= self.key_size_m[0] and middle <= self.key_size_m[1]:
+        elif (
+            complete and self.key_min_m <= longest <= self.key_size_m[0]
+            and middle <= self.key_size_m[1]
+        ):
             kind = EntityType.KEY
 
         # Silhouette pixels mix in background depth; robust extents ignore them.
@@ -238,7 +250,8 @@ class _Glimpse:
     color: int
     position: np.ndarray
     misses: int = 0
-    full_views: int = 0  # Seen whole and still not recognized.
+    full_views: int = 0  # Places from which it was seen whole and not recognized.
+    seen_from: Optional[np.ndarray] = None  # The last of them.
 
 
 class SemanticTracker:
@@ -279,7 +292,7 @@ class SemanticTracker:
                     matched.add(id(track))
                     track.misses = 0
                 if not near:
-                    matched.add(id(self._glimpse(detection)))
+                    matched.add(id(self._glimpse(detection, view.pose[:3, 3])))
                 continue
             track = self._match(detection)
             extent = detection.extent
@@ -327,7 +340,7 @@ class SemanticTracker:
             )
         ]
 
-    def _glimpse(self, detection: Detection) -> _Glimpse:
+    def _glimpse(self, detection: Detection, eye: np.ndarray) -> _Glimpse:
         """Remember an unidentified sighting, or refresh the one already there."""
         for glimpse in self.glimpses:
             if (
@@ -340,7 +353,11 @@ class SemanticTracker:
             self.glimpses.append(glimpse)
         glimpse.position = detection.position
         glimpse.misses = 0
-        glimpse.full_views += detection.complete
+        # Another look from the same place cannot settle what it is.
+        moved = glimpse.seen_from is None or math.dist(eye, glimpse.seen_from) > self.gate_m
+        if detection.complete and moved:
+            glimpse.full_views += 1
+            glimpse.seen_from = eye.copy()
         return glimpse
 
     def _match(self, detection: Detection) -> Optional[_Track]:
@@ -360,6 +377,14 @@ class SemanticTracker:
         if same:
             gone = min(same, key=lambda t: math.dist(t.position, point))
             self.tracks = [t for t in self.tracks if t is not gone]
+
+    def remember(
+        self, entity_type: EntityType, color: int, position: np.ndarray, extent: float, step: int
+    ) -> None:
+        """The gripper put this object here, whether or not it can be recognized."""
+        self.tracks.append(
+            _Track(entity_type, color, position, extent, True, self.persistence, 0, step)
+        )
 
     def write_entities(self, state: MentalMapState) -> None:
         """Replace the map's entities with the confirmed tracks.

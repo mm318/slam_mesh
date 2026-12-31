@@ -118,8 +118,12 @@ view, into the map or a policy.
 - A colored door panel means LOCKED. The detector has no other cue.
 - `_HUES` keeps the eight colors apart with gaps between their ranges. Check
   `test_nothing_is_mistaken_for_an_object_of_another_color` after adding one.
-- A key seen exactly edge-on, about one full view in fifty, is left unidentified. The
-  second look that this triggers settles it.
+- A key seen edge-on, or pointing at the camera so that only its tip shows, is left
+  unidentified. The second look that this triggers settles it, if it comes from
+  elsewhere: `full_views` counts places, not frames. A key that the agent put down
+  itself is remembered where the gripper left it, recognized or not.
+- Slivers at the border of the image mix in the background's depth and can seem metres
+  long. `max_size_m` drops them, or a phantom door results.
 - Objects of one color can overlap in the image, such as a key in front of its
   door. The detector splits blobs where depth jumps; keep it that way, or the two
   merge into one large door centered between them.
@@ -157,19 +161,24 @@ view, into the map or a policy.
   that `shortlist` gives the choices of the rules. Untrained it makes the rules'
   choices, and a test holds it to that. No kind of option is decided outside of it.
 - The network has no memory, so `CommittedExplorer` keeps it from going in circles.
-  A choice stands until the map has grown by `NEWS` cells or an object came or went.
+  A choice stands until the map has grown by `NEWS` cells, an object came or went, or
+  the agent has come no closer to it for `PATIENCE` steps.
   One that came to nothing, or a key that was put down, waits until every other
   option on offer was tried as often. Without these rules trained policies returned
   to the same useless frontier forever. Sampling hides that in training, so judge
   the greedy policy.
-- `drop_radius` keeps keys out of doorways. A key in one seals it, and the rooms
-  behind then look finished.
-- `models/decide_356352.pt` is the best policy so far: the average of the weights
-  saved between 311k and 352k decisions. On seeds 1000100200-1000100263, ray-cast, it
-  took 8320 steps against 9470 for the guarded rules (difference 1150, standard error
-  400) and 9759 for the plain ones, all solved without collisions. It was chosen over
-  the last snapshot on these same seeds; the test on unseen ones with `--tsdf` is
-  still to be done. Average the last snapshots: single ones vary a lot.
+- `drop_radius` keeps keys out of doorways and far enough from any opening for the body
+  to pass between the key and the wall. A key too close seals the room behind, which
+  then looks finished. Where nothing is that roomy, the roomiest place has to do.
+- `models/decide_356352.pt`, the average of the weights saved between 311k and 352k
+  decisions, is no better than the rules. With `--tsdf`, on seeds
+  1000000060-1000000119, it took 8596 steps against 8182 for the guarded rules
+  (difference +413, standard error 492) and solved 58 of 60 against 59, without
+  collisions. The 60 seeds before those, flown before the last fixes to the detector
+  and the guard, gave +311 (522). Ray-cast, these gave -516 (514), and the 64 tuning
+  seeds on which it was chosen -1150 (400). Both sets of seeds are used up: compare the
+  next policy on later ones.
+- Average the last snapshots: single ones vary a lot.
 - Compare with `heuristic, guarded`, the rules with the same guard as the network. The
   plain rules can swap two useless keys forever, which says nothing about training.
 - It trains on `RayCastAdapter`, which replaces only rendering and the TSDF and
@@ -220,7 +229,7 @@ python -m cube_room_agent.runner --backend miniworld --seed 2 --episodes 1  # 3B
 ```
 
 - 2D: at least 98% success per environment, no oscillations, mean replan < 5 ms.
-- 3A: success with zero collisions. Replans slow down as the map grows, to 70 ms on
+- 3A: success with zero collisions. Replans slow down as the map grows, to 80 ms on
   average in the largest ones measured; in the small worlds of the tests the mean must
   stay below 25 ms.
 - 3B: an episode takes about twice as long as real time, because the simulation

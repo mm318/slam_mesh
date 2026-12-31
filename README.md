@@ -61,10 +61,10 @@ python -m cube_room_agent.runner --backend miniworld --episodes 1 --groundtruth 
 ```
 
 Open the recording with `rerun runs/3d.rrd` to watch the map, frontiers, path, and
-decisions. Without `--groundtruth`, 3D runs use live SLAM, which needs step 5.
-Without `--policy` hand-written rules make the decisions instead. The
-seed (`--seed`) determines the rooms, doors, and objects; there is no scene file,
-[cube_world.py](src/envs/cube_world.py) builds them.
+decisions. Without `--groundtruth`, 3D runs use live SLAM, which needs step 5. Without
+`--policy` hand-written rules make the decisions instead; the network has so far not
+beaten them. The seed (`--seed`) determines the rooms, doors, and objects; there is no
+scene file, [cube_world.py](src/envs/cube_world.py) builds them.
 
 ## 5. Run with live SLAM
 

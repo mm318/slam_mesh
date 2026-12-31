@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Iterator, List, Optional, Tuple
 
 import numpy as np
 
@@ -369,55 +369,72 @@ class CandidateGenerator:
 
         `entity` names the reachable objective that dropping would unlock.
         """
+        places = self._open_places if self.config.drop_radius else self._places_off_the_way
+        for stand, cell in places(state, plan):
+            if cell == state.agent.grid_pos or self._blacklisted(state, plan, cell):
+                continue
+            unlocked = next(
+                (
+                    e
+                    for e in state.iter_entities()
+                    if state.objective == (e.entity_type, e.color)
+                    and self._stand_near(plan, e.grid_pos) is not None
+                ),
+                None,
+            )
+            self._add(state, plan, DROP_KEY, DROP, cell, stand, unlocked)
+            return
+
+    def _places_off_the_way(
+        self, state: MentalMapState, plan: Plan
+    ) -> Iterator[Tuple[Cell, Cell]]:
+        """Where to stand and the cell next to it to fill, cheapest first."""
         doors = [d.grid_pos for d in state.iter_entities(EntityType.DOOR)]
-        cost = plan.field.cost
-        near = cost <= 20.0  # Almost always enough, and sorting a whole 3D map is slow.
-        for allowed in (near, np.isfinite(cost) & ~near):
-            stands = np.argwhere(allowed)
-            order = np.argsort(cost[allowed], kind="stable")
-            if self._add_drop_from(state, plan, stands[order], doors):
-                return
-
-    def _add_drop_from(
-        self, state: MentalMapState, plan: Plan, stands: np.ndarray, doors: List[Cell]
-    ) -> bool:
-        reach = round(self.config.interaction_max_cells) if self.config.drop_radius else 1
         level = (0,) * (state.ndim - 2)  # Objects are put down straight ahead.
-
-        for stand in stands:
-            stand = tuple(int(c) for c in stand)
+        stands = np.argwhere(np.isfinite(plan.field.cost))
+        for index in np.argsort(plan.field.cost[tuple(stands.T)], kind="stable"):
+            stand = tuple(int(c) for c in stands[index])
             for dx, dy in _CARDINALS:
-                cell = shifted(stand, (reach * dx, reach * dy, *level))
-                if cell == state.agent.grid_pos or not self._can_drop(state, plan.occ, cell, doors):
-                    continue
-                if self._blacklisted(state, plan, cell):
-                    continue
-                unlocked = next(
-                    (
-                        e
-                        for e in state.iter_entities()
-                        if state.objective == (e.entity_type, e.color)
-                        and self._stand_near(plan, e.grid_pos) is not None
-                    ),
-                    None,
-                )
-                self._add(state, plan, DROP_KEY, DROP, cell, stand, unlocked)
-                return True
-        return False
+                cell = shifted(stand, (dx, dy, *level))
+                if self._can_drop(state, plan.occ, cell, doors):
+                    yield stand, cell
 
-    def _can_drop(
-        self, state: MentalMapState, occ: np.ndarray, cell: Cell, doors: List[Cell]
-    ) -> bool:
-        radius = self.config.drop_radius
-        inside = all(radius <= c < size - radius for c, size in zip(cell, occ.shape))
+    @staticmethod
+    def _can_drop(state: MentalMapState, occ: np.ndarray, cell: Cell, doors: List[Cell]) -> bool:
+        inside = all(0 <= c < size for c, size in zip(cell, occ.shape))
         if not inside or cell in state.entities:
             return False
-        if any(sum(abs(c - d) for c, d in zip(cell, door)) <= 1 + 2 * radius for door in doors):
+        if any(sum(abs(c - d) for c, d in zip(cell, door)) <= 1 for door in doors):
             return False
-        if radius:
-            around = occ[tuple(slice(c - radius, c + radius + 1) for c in cell)]
-            return bool((around == CellState.FREE).all())
         return occ[cell] == CellState.FREE and not is_choke_point(occ, cell)
+
+    def _open_places(self, state: MentalMapState, plan: Plan) -> Iterator[Tuple[Cell, Cell]]:
+        """The same for an object of many cells: places with `drop_radius` cells of free
+        space around them, or the most there is.
+        """
+        cfg = self.config
+        reach = round(cfg.interaction_max_cells)
+        solid = np.where(plan.occ == CellState.FREE, CellState.FREE, CellState.OBSTACLE)
+        for door in state.iter_entities(EntityType.DOOR):
+            solid[door.grid_pos] = CellState.OBSTACLE
+        room = squared_clearance(solid, cfg.drop_radius)
+        # The way there from the stand has to be free as well.
+        cells = np.argwhere(room > (reach - cfg.min_passable_radius) ** 2)
+
+        level = (0,) * (state.ndim - 2)
+        ahead = np.array([(reach * dx, reach * dy, *level) for dx, dy in _CARDINALS])
+        stands = (cells[:, None] - ahead).reshape(-1, state.ndim)
+        cells = np.repeat(cells, len(ahead), axis=0)
+        inside = ((stands >= 0) & (stands < solid.shape)).all(axis=1)
+        inside[inside] = np.isfinite(plan.field.cost[tuple(stands[inside].T)])
+        cells, stands = cells[inside], stands[inside]
+        if not len(cells):
+            return
+        space = room[tuple(cells.T)]
+        best = space == space.max()
+        cells, stands = cells[best], stands[best]
+        for index in np.argsort(plan.field.cost[tuple(stands.T)], kind="stable"):
+            yield tuple(int(c) for c in stands[index]), tuple(int(c) for c in cells[index])
 
 
 def line_cells(a: Cell, b: Cell) -> List[Cell]:

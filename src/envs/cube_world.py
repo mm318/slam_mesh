@@ -216,6 +216,7 @@ class CubeWorld(MiniWorldEnv):
     DOORWAY = 1.2
     PANEL = 0.1  # Thickness of a locked door.
     REACH = 1.4  # Interaction range, and how close counts as reaching the goal.
+    PUT_DOWN = 1.0  # How far ahead a key is put down.
     AIM = math.radians(20)
     MAX_ACCEL = 1.0  # m/s^2
     MAX_TURN_ACCEL = 3.0  # rad/s^2
@@ -625,7 +626,7 @@ class CubeWorld(MiniWorldEnv):
         key = self.agent.carrying
         if key is None:
             return False
-        path = [self.agent.pos + self.agent.dir_vec * d for d in np.linspace(0.2, 1.0, 9)]
+        path = [self.agent.pos + self.agent.dir_vec * d for d in np.linspace(0.2, self.PUT_DOWN, 9)]
         if min(map(self.wall_distance, path)) < key.height / 2:
             return False
         key.pos = path[-1] - _UP * key.height / 2

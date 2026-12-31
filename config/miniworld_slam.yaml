@@ -47,7 +47,7 @@ nav:
   interaction_max_elevation_deg: 60
   interaction_settle_steps: 40
   rescan_steps: 840          # Three slow turns, outlasting transient depth artifacts.
-  drop_radius: 6             # More than half a doorway, so that a key never seals one.
+  drop_radius: 10            # A key (3), the body beside it (4), and its distance to a wall (3).
   entity_radius: 3
   entity_tolerance: 4
   replan_period_steps: 40    # Replans take tens of milliseconds on a map this large.

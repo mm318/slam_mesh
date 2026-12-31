@@ -193,6 +193,21 @@ def test_what_came_to_nothing_waits_for_its_turn():
     assert policy.select(state, options) is first, "news gives every option a new chance"
 
 
+def test_a_choice_that_gets_no_closer_does_not_stand_forever():
+    """The key in hand stayed there while the agent kept looking at a sealed frontier."""
+    policy = CommittedExplorer(**CFG["policy"])
+    policy.decide = lambda state, options: options[0]
+    state, things = locks_state(1 + YELLOW)
+    sealed = Candidate(FRONTIER, (38, 38, 38), 40, NAVIGATE, frontier_size=20, unseen=500.0)
+    chosen = []
+    for step in range(0, 600, 40):
+        state.step_count = step
+        sealed.path_len = max(40 - step // 4, 0)
+        chosen.append(policy.select(state, [sealed, things[DROP_KEY]]).kind)
+    assert chosen[:9] == [FRONTIER] * 9, "it stands while the agent flies there and looks"
+    assert chosen[-1] == DROP_KEY
+
+
 class Likes(torch.nn.Module):
     """A correction that wants one kind of option, whatever the rules say."""
 

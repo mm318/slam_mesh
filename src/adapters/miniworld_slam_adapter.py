@@ -139,6 +139,8 @@ def despeckle(occ: np.ndarray, min_cells: int) -> np.ndarray:
 
 
 class MiniWorldSLAMAdapter:
+    KEY_LENGTH = 0.75  # Metres, as the detector measures it.
+
     def __init__(self, env: Any, config: SlamConfig, config_dir: Path):
         if config.pose_source not in ("ground_truth", "basalt"):
             raise ValueError("pose_source must be ground_truth or basalt")
@@ -287,6 +289,13 @@ class MiniWorldSLAMAdapter:
         held = self._inventory()
         if held is not None and before is None:
             self.tracker.forget_nearest(*held, self._pose[:3, 3] + self._pose[:3, 2])
+        if held is None and before is not None and kind == "DROP":
+            # From here the key may point at the camera, which hides what it is.
+            agent, ahead = self.state.agent, self.env.PUT_DOWN
+            place = np.array(agent.world_pos) + [
+                ahead * math.cos(agent.yaw_rad), ahead * math.sin(agent.yaw_rad), 0.0
+            ]
+            self.tracker.remember(*before, place, self.KEY_LENGTH, self.state.step_count)
 
     def _inventory(self) -> Optional[Tuple[EntityType, int]]:
         """Gripper feedback."""

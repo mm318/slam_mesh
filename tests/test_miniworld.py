@@ -35,6 +35,7 @@ from cube_room_agent.core.mental_map import (  # noqa: E402
 )
 from cube_room_agent.envs.cube_world import LOCK_COLORS, CubeWorld, middle  # noqa: E402
 from cube_room_agent.nav.config import load_yaml  # noqa: E402
+from cube_room_agent.nav.controller import VelocityCommand  # noqa: E402
 from cube_room_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
 from cube_room_agent import runner  # noqa: E402
 from cube_room_agent.runner import (  # noqa: E402
@@ -335,12 +336,12 @@ def test_detector_and_tracker_locate_objects_at_any_height(world, seed):
     detector, tracker = ColorShapeDetector(), SemanticTracker()
     for entity, kind, inside in targets:
         # From 1.8 m away towards the middle of the room, looking straight at it,
-        # and once more from the side: a key seen edge-on is not recognized.
+        # and from both sides: a key seen edge-on or end-on is not recognized.
         away = inside - middle(entity)
         away = away if np.linalg.norm(away) > 0.3 else np.array([1.0, 0.2, 0.3])
         away /= np.linalg.norm(away)
         side = np.cross(away, np.eye(3)[np.abs(away).argmin()])
-        for direction in (away, away + 0.5 * side):
+        for direction in (away, away + 0.7 * side, away - 0.7 * side):
             spot = middle(entity) + direction / np.linalg.norm(direction) * 1.8
             view = look_from(world, spot, middle(entity))
             for step in range(3):
@@ -353,6 +354,82 @@ def test_detector_and_tracker_locate_objects_at_any_height(world, seed):
     tracker.write_entities(state)
     found = {(e.entity_type, e.color) for e in state.iter_entities()}
     assert found == {(kind, COLOR_INDEX[e.color]) for e, kind, _ in targets}
+
+
+def test_a_key_pointing_at_the_camera_is_not_put_in_the_wrong_place(world):
+    """Its tip alone once passed for the whole key, 0.4 m too close, and the agent then
+    thought that it was stuck inside of it."""
+    world.reset(seed=5)
+    key, detector = world.keys[0], ColorShapeDetector()
+    world.entities = [key]
+    key.pos = world.start_room.center.copy()
+    recognized = 0
+    for turn in np.linspace(0, 2 * math.pi, 16, endpoint=False):
+        key.dir = turn
+        for distance in (0.9, 1.1, 1.5, 2.0):
+            view = look_from(world, middle(key) - [distance, 0.0, 0.0], middle(key))
+            for found in detector(view):
+                if found.entity_type == EntityType.KEY:
+                    recognized += 1
+                    assert math.dist(found.position, Z_UP[:3, :3] @ middle(key)) < 0.2
+    assert recognized >= 40
+
+
+def test_a_sliver_at_the_image_border_is_no_door():
+    """Its outline has the background's depth, which made it seem metres wide."""
+    rgb = np.full((480, 640, 3), 128, dtype=np.uint8)
+    rgb[120:180, :4] = (213, 213, 0)
+    depth = np.full((480, 640), 4.8, dtype=np.float32)
+    depth[120:180:2, :4] = 1.5  # Mixed too finely to be told apart by depth.
+    intrinsics = np.array([[320.0, 0, 320], [0, 320.0, 240], [0, 0, 1]])
+    found = ColorShapeDetector()(CameraView(rgb, depth, FORWARD, intrinsics))
+    assert not found
+
+
+def test_looking_twice_from_one_place_does_not_settle_what_it_is():
+    intrinsics = np.array([[320.0, 0, 320], [0, 320.0, 240], [0, 0, 1]])
+    tip = Detection(None, 0, np.array([1.5, 0.0, 1.0]), 0.3, True)
+    state = MentalMapState.empty((160,) * 3, 0.08, (-6.4,) * 3)
+    tracker = SemanticTracker()
+
+    def look(offset, frames):
+        pose = FORWARD.copy()
+        pose[1, 3] += offset
+        blank = np.zeros((480, 640, 3), dtype=np.uint8)
+        view = CameraView(blank, np.full((480, 640), 1.5, dtype=np.float32), pose, intrinsics)
+        for step in range(frames):
+            tracker.update(view, [tip], step)
+        tracker.write_entities(state)
+
+    look(0.0, 40)
+    assert len(state.unidentified) == 1
+    for offset in range(1, 6):
+        look(0.5 * offset, 1)
+    assert not state.unidentified, "seen from everywhere, it is nothing the agent knows"
+
+
+def test_the_agent_knows_where_it_put_a_key_that_it_cannot_recognize():
+    warm_up()
+    loop = make_miniworld_loop(small_config(decoys=0))
+    adapter, env = loop.adapter, loop.adapter.env
+    adapter.reset(2)
+    key = env.keys[0]
+    env.entities.remove(key)
+    env.agent.carrying = key
+    env.agent.pos = env.start_room.center - env.agent.dir_vec * 0.5
+    for _ in range(30):
+        adapter.step(VelocityCommand())
+    key.dir = env.agent.dir + math.pi / 2  # It will point at the camera.
+    adapter.step(VelocityCommand(interaction="DROP"))
+    for _ in range(100):
+        adapter.step(VelocityCommand())
+    assert env.agent.carrying is None
+    color = COLOR_INDEX[key.color]
+    (found,) = [e for e in adapter.state.iter_entities(EntityType.KEY) if e.color == color]
+    pose, camera = adapter._truth(env.camera_pose()), env.camera_pose()
+    seen = camera[:3, :3].T @ (middle(key) - camera[:3, 3])
+    assert math.dist(found.world_pos, pose[:3, :3] @ seen + pose[:3, 3]) < 0.15
+    adapter.close()
 
 
 def test_nothing_is_mistaken_for_an_object_of_another_color(world):

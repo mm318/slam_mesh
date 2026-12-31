@@ -12,8 +12,9 @@ from cube_room_agent.core.mental_map import (
     MentalMapState,
     SemanticEntity,
 )
-from cube_room_agent.nav.config import NavConfig
+from cube_room_agent.nav.config import NavConfig, load_yaml
 from cube_room_agent.policy.heuristic_policy import HeuristicPolicy
+from cube_room_agent.runner import CONFIG_DIR
 
 RED, GREEN, BLUE = 0, 1, 2
 
@@ -199,3 +200,33 @@ def test_blacklisted_targets_are_withheld():
     assert generator.generate(state).candidates == []
     state.step_count = 5
     assert [x.kind for x in generator.generate(state).candidates] == [c.KEY_PICKUP]
+
+
+def flying_with_a_key(*rooms):
+    """Rooms of the 3D world, given as slices of free cells, and the agent in the first."""
+    config = NavConfig.from_dict(load_yaml(CONFIG_DIR / "miniworld_slam.yaml")["nav"])
+    state = MentalMapState.empty((90, 50, 50), 0.12)
+    state.occ[:] = CellState.OBSTACLE
+    for room in rooms:
+        state.occ[room] = CellState.FREE
+    start = (24, 25, 25)
+    state.agent = AgentState(start, state.grid_to_world(*start), 0.0, 0, (EntityType.KEY, 4))
+    return state, c.CandidateGenerator(config)
+
+
+def test_a_key_is_put_down_where_the_body_still_fits_past_it():
+    """In front of an open doorway it sealed the room behind, and nothing said so."""
+    state, generator = flying_with_a_key(
+        np.s_[10:40, 12:38, 10:40], np.s_[43:73, 10:40, 10:40], np.s_[40:43, 20:30, 20:30]
+    )
+    beyond = (58, 25, 25)
+    plan = generator.generate(state)
+    (drop,) = [x for x in plan.candidates if x.kind == c.DROP_KEY]
+    state.entities[drop.target_cell] = SemanticEntity(
+        EntityType.KEY, 4, 0, drop.target_cell, state.grid_to_world(*drop.target_cell), 0
+    )
+    plan = generator.generate(state)
+    assert plan.field.reachable(tuple(a - b for a, b in zip(beyond, plan.offset)))
+    # The best place left where nothing is that roomy.
+    state, generator = flying_with_a_key(np.s_[20:40, 17:33, 17:33])
+    assert [x.kind for x in generator.generate(state).candidates] == [c.DROP_KEY]

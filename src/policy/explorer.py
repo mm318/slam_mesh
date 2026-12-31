@@ -327,9 +327,10 @@ def as_batch(observation: Observation) -> Dict[str, torch.Tensor]:
 class CommittedExplorer(HeuristicPolicy):
     """Leaves every choice to `decide`, and sees to it that they lead somewhere.
 
-    A choice stands until the map has grown by NEWS cells, an object came or went, or
-    it is no longer on offer. One that depends only on the present state can
-    otherwise alternate between two options forever without reaching either.
+    A choice stands until the map has grown by NEWS cells, an object came or went, the
+    agent has not come closer to it for PATIENCE steps, or it is no longer on offer. One
+    that depends only on the present state can otherwise alternate between two options
+    forever without reaching either.
 
     For the same reason an option that came to nothing waits until every other one on
     offer was tried as often, and putting a key down counts as trying it in vain. All
@@ -338,10 +339,12 @@ class CommittedExplorer(HeuristicPolicy):
 
     NEWS = 3000  # 5 m^3. Asking more often gained nothing and triples the decisions.
     NOTHING = 200  # Fewer new cells than this mean that a choice came to nothing.
+    PATIENCE = 200  # Longer than looking around at the target takes.
 
     def reset(self) -> None:
         super().reset()
         self._known = 0  # Cells, when `decide` was last asked.
+        self._closest: Tuple[float, int] = (math.inf, 0)  # Path length, and at which step.
         self._situation: Tuple = ()
         self._active: Optional[Tuple[str, Tuple[float, ...]]] = None  # Kind and place.
         self._vain: List[Tuple[str, Tuple[float, ...]]] = []  # Choices that came to nothing.
@@ -364,6 +367,7 @@ class CommittedExplorer(HeuristicPolicy):
                 ):
                     self._vain.append(self._active)
                 self._known = known
+                self._closest = (math.inf, map_state.step_count)
                 options = self._least_tried(map_state, candidates)
                 choice = options[0] if len(options) == 1 else self.decide(map_state, options)
         self._situation = self._inventory_of(map_state)
@@ -407,7 +411,14 @@ class CommittedExplorer(HeuristicPolicy):
             (math.dist(state.grid_to_world(*c.target_cell), self._active[1]), i)
             for i, c in enumerate(options) if self._matches(state, c, self._active)
         ]
-        return options[min(same)[1]] if same else None
+        if not same:
+            return None
+        choice = options[min(same)[1]]
+        if choice.path_len < self._closest[0]:
+            self._closest = choice.path_len, state.step_count
+        # The only frontier left is offered again however often it was given up.
+        late = state.step_count - self._closest[1] > self.PATIENCE
+        return None if late else choice
 
     def _matches(
         self, state: MentalMapState, option: Candidate, past: Tuple[str, Tuple[float, ...]]
