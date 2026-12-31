@@ -15,14 +15,21 @@ import numpy as np
 
 from ..core.mental_map import DoorState, EntityType, MentalMapState, SemanticEntity
 
-# MiniGrid color indices, with OpenCV hue ranges (0..179).
-RED, GREEN, BLUE, PURPLE, YELLOW = 0, 1, 2, 3, 4
-_HUES = {
-    RED: ((0, 9), (171, 179)),
-    YELLOW: ((22, 38),),
+# MiniGrid's color indices, and more after its last one, 5 for grey.
+RED, GREEN, BLUE, PURPLE, YELLOW, ORANGE, CYAN, PINK = 0, 1, 2, 3, 4, 6, 7, 8
+COLOR_INDEX = {
+    "red": RED, "green": GREEN, "blue": BLUE, "purple": PURPLE, "yellow": YELLOW,
+    "orange": ORANGE, "cyan": CYAN, "pink": PINK,
+}
+_HUES = {  # OpenCV hue ranges (0..179).
+    RED: ((0, 8), (173, 179)),
+    ORANGE: ((10, 20),),
+    YELLOW: ((24, 38),),
     GREEN: ((48, 75),),
+    CYAN: ((82, 98),),
     BLUE: ((110, 126),),
-    PURPLE: ((127, 150),),
+    PURPLE: ((127, 148),),
+    PINK: ((152, 170),),
 }
 
 

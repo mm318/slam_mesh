@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 import numpy as np
 from numba import njit
@@ -21,8 +21,8 @@ from ..core.mental_map import CellState, EntityType
 from ..envs.cube_world import ColoredKey, middle
 from ..nav.astar import flood_fill
 from ..nav.inflation import inflate_obstacles
-from .miniworld_slam_adapter import _COLOR_INDEX, MiniWorldSLAMAdapter, _Frame
-from .semantics import GREEN, Detection
+from .miniworld_slam_adapter import MiniWorldSLAMAdapter, _Frame
+from .semantics import COLOR_INDEX, GREEN, Detection
 
 _FREE, _OBSTACLE = int(CellState.FREE), int(CellState.OBSTACLE)
 
@@ -186,12 +186,7 @@ class RayCastAdapter(MiniWorldSLAMAdapter):
         self._quads = (np.ascontiguousarray(low), np.ascontiguousarray(high))
         self._crossings = np.zeros(self.state.occ.shape, dtype=np.uint8)
         self._build_walls()
-        self._routes: Dict[str, np.ndarray] = {}
-        key = next(e for e in self.env.entities if isinstance(e, ColoredKey))
-        self._places = {  # Before anything moves, for `shortest_finish`.
-            name: (middle(entity) - self._shift) @ self._to_world
-            for name, entity in (("key", key), ("door", self.env.door), ("goal", self.env.goal))
-        }
+        self._routes: Dict[Tuple[int, ...], np.ndarray] = {}  # For `shortest_finish`.
         super()._bootstrap()
 
     def _build_walls(self) -> None:
@@ -217,18 +212,9 @@ class RayCastAdapter(MiniWorldSLAMAdapter):
         self._to_world = camera[:3, :3] @ pose[:3, :3].T
         self._shift = camera[:3, 3] - self._to_world @ pose[:3, 3]
 
-    def _boxes(self) -> List[Any]:
-        env = self.env
-        return [e for e in (env.goal, env.door) if e in env.entities]
-
     def _build_solid(self) -> None:
         """Cells that the TSDF would call obstacles once their surface was seen."""
-        boxes = self._boxes()
-        self._box_arrays = (
-            np.array([middle(e) for e in boxes]).reshape(-1, 3),
-            np.array([float(e.dir) for e in boxes]),
-            np.array([np.asarray(e.size, float) / 2 for e in boxes]).reshape(-1, 3),
-        )
+        self._box_arrays = _as_arrays([self.env.goal, *self.env.shut_doors])
         votes = self._walls.copy()
         self._vote(votes, self._origin, *self._box_arrays)
         self._solid = _enough_votes(votes, self.config.min_obstacle_voxels)
@@ -255,9 +241,9 @@ class RayCastAdapter(MiniWorldSLAMAdapter):
 
     def _interact(self, kind: str) -> None:
         self._follow_growth()
-        shut = self.env.door in self.env.entities
+        shut = len(self.env.shut_doors)
         super()._interact(kind)
-        if shut and self.env.door not in self.env.entities:
+        if len(self.env.shut_doors) < shut:
             before = self._solid
             self._build_solid()
             # Known as solid until enough new rays have passed through.
@@ -297,44 +283,92 @@ class RayCastAdapter(MiniWorldSLAMAdapter):
 
     # --- For the critic ---------------------------------------------------
 
-    def shortest_finish(self) -> Tuple[float, float, bool, bool]:
+    def shortest_finish(self) -> Tuple[float, float, bool, int]:
         """Control steps to finish, and to the next objective, if all were known.
 
-        With them come whether the key is in hand and whether the door is open.
-        Ground truth: for value estimates while training, never for a decision.
+        With them come whether the first door's key is in hand already and how many
+        doors that solution still opens. Ground truth: for value estimates while
+        training, never for a decision.
         """
-        env, cell_size = self.env, self.config.cell_size
+        env = self.env
+        here, goal = np.array(self.state.agent.world_pos), self._place_of(env.goal)
+        doors = {d.color: self._place_of(d) for d in env.shut_doors}
+        keys = {k.color: self._place_of(k) for k in env.keys}
+        regions = {c: env.region_of[env.room_near(self._to_simulator(p))] for c, p in keys.items()}
+        # Doors lead from an earlier region to region i + 1.
+        leads = {
+            d.color: (min(env.region_of[r] for r in d.rooms), i + 1)
+            for i, d in enumerate(env.locked)
+        }
+        goal_region = env.region_of[env.goal_room.index]
+
+        def best(
+            point: np.ndarray, inside: FrozenSet[int], held: Optional[str],
+            keys: Dict[str, np.ndarray],
+        ) -> Tuple[float, float, bool, int]:
+            if goal_region in inside:
+                rest = self._steps(goal, point)
+                return rest, rest, False, 0
+            options = []
+            for color, (near, far) in leads.items():
+                if near not in inside or far in inside:
+                    continue
+                door = doors[color]
+                if held == color:
+                    first = self._steps(door, point)
+                    leg, left = first, keys
+                elif color in keys and regions[color] in inside:
+                    first = self._steps(keys[color], point)
+                    leg = first + self._steps(door, keys[color])
+                    left = {c: p for c, p in keys.items() if c != color}
+                    if held is not None:  # Put down here, in case it is needed later.
+                        left[held] = point
+                else:
+                    continue
+                rest, _, _, count = best(door, inside | {far}, None, left)
+                options.append((leg + rest, first, held == color, count + 1))
+            return min(options, default=(math.inf, math.inf, False, 0))
+
+        inside = {0}
+        for near, far in (leads[d.color] for d in env.locked if d.color not in doors):
+            inside |= {far}
+        held = None if env.agent.carrying is None else env.agent.carrying.color
+        if held is not None:
+            regions[held] = env.region_of[env.room_near(self._to_simulator(here))]
+        return best(here, frozenset(inside), held if held in leads else None, keys)
+
+    def _place_of(self, entity: Any) -> np.ndarray:
+        """Where it is, in map coordinates."""
+        return (middle(entity) - self._shift) @ self._to_world
+
+    def _to_simulator(self, point: np.ndarray) -> np.ndarray:
+        return self._to_world @ point + self._shift
+
+    def _steps(self, target: np.ndarray, point: np.ndarray) -> float:
+        """Control steps between two places if every door with a key stood open.
+
+        Distances are kept per target, so that should be the one that stays put.
+        """
+        cell_size = self.config.cell_size
         if not self._routes:
             # A grid of its own that covers every room, wherever the map ends.
             low, high = self._quads[0].min(axis=0), self._quads[1].max(axis=0)
-            corners = (np.array(list(itertools.product(*zip(low, high)))) - self._shift)
+            corners = np.array(list(itertools.product(*zip(low, high)))) - self._shift
             corners = corners @ self._to_world
             self._route_origin = corners.min(axis=0) - 2 * cell_size
             size = np.ceil((corners.max(axis=0) - self._route_origin) / cell_size).astype(int) + 3
             votes = self._wall_votes(tuple(size), self._route_origin)
-            free = np.where(_enough_votes(votes, self.config.min_obstacle_voxels),
-                            CellState.OBSTACLE, CellState.FREE).astype(np.int8)
-            for name, place in self._places.items():
-                cell = self._route_cell(place)
-                self._routes[name] = flood_fill(inflate_obstacles(free, 3, cell), cell, 26).cost
-
-        def steps(target: str, point: np.ndarray) -> float:
-            around = tuple(slice(max(c - 4, 0), c + 5) for c in self._route_cell(point))
-            cells = float(self._routes[target][around].min())
-            speed = 0.5 / self.config.control_rate_hz / cell_size
-            return min(cells, 500.0) / speed
-
-        here, places = np.array(self.state.agent.world_pos), self._places
-        carrying, opened = env.agent.carrying is not None, env.door not in env.entities
-        if opened:
-            first = rest = steps("goal", here)
-        elif carrying:
-            first = steps("door", here)
-            rest = first + steps("goal", places["door"])
-        else:
-            first = steps("key", here)
-            rest = first + steps("door", places["key"]) + steps("goal", places["door"])
-        return rest, first, carrying, opened
+            decoys = [d for d in self.env.doors if d.doorway in self.env.decoys]
+            self._vote(votes, self._route_origin, *_as_arrays(decoys))
+            solid = _enough_votes(votes, self.config.min_obstacle_voxels)
+            self._route_grid = np.where(solid, CellState.OBSTACLE, CellState.FREE).astype(np.int8)
+        cell = self._route_cell(target)
+        if cell not in self._routes:
+            free = inflate_obstacles(self._route_grid, 3, cell)
+            self._routes[cell] = flood_fill(free, cell, 26).cost.astype(np.float32)
+        around = tuple(slice(max(c - 4, 0), c + 5) for c in self._route_cell(point))
+        speed = 0.5 / self.config.control_rate_hz / cell_size
+        return min(float(self._routes[cell][around].min()), 1000.0) / speed
 
     def _route_cell(self, point: np.ndarray) -> Tuple[int, ...]:
         index = (point - self._route_origin) / self.config.cell_size + 0.5
@@ -370,7 +404,7 @@ class RayCastAdapter(MiniWorldSLAMAdapter):
         sides = np.sort(np.ptp(points[seen], axis=0))[::-1]
 
         detector, kind = self.detector, None
-        color = GREEN if entity is self.env.goal else _COLOR_INDEX[entity.color]
+        color = GREEN if entity is self.env.goal else COLOR_INDEX[entity.color]
         if entity is self.env.goal:
             kind = EntityType.GOAL
         elif isinstance(entity, ColoredKey):
@@ -378,6 +412,15 @@ class RayCastAdapter(MiniWorldSLAMAdapter):
         elif sides[0] >= detector.door_size_m[0] and sides[1] >= detector.door_size_m[1]:
             kind = EntityType.DOOR
         return Detection(kind, color, (low + high) / 2, float((high - low).max()), complete)
+
+
+def _as_arrays(boxes: List[Any]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Centers, headings, and half sizes of upright boxes."""
+    return (
+        np.array([middle(e) for e in boxes]).reshape(-1, 3),
+        np.array([float(e.dir) for e in boxes]),
+        np.array([np.asarray(e.size, float) / 2 for e in boxes]).reshape(-1, 3),
+    )
 
 
 def _surface_samples(entity: Any, per_side: int = 7) -> np.ndarray:

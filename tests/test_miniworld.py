@@ -1,5 +1,6 @@
 """Phase 3: the cube world, TSDF occupancy, projected semantics, and the 3D task (Mode 3A)."""
 
+import itertools
 import math
 from types import SimpleNamespace
 
@@ -19,6 +20,8 @@ from cube_room_agent.adapters.miniworld_slam_adapter import (  # noqa: E402
     despeckle,
 )
 from cube_room_agent.adapters.semantics import (  # noqa: E402
+    COLOR_INDEX,
+    GREEN,
     CameraView,
     ColorShapeDetector,
     Detection,
@@ -30,7 +33,7 @@ from cube_room_agent.core.mental_map import (  # noqa: E402
     EntityType,
     MentalMapState,
 )
-from cube_room_agent.envs.cube_world import CELLS, ColoredKey, CubeWorld, middle  # noqa: E402
+from cube_room_agent.envs.cube_world import LOCK_COLORS, CubeWorld, middle  # noqa: E402
 from cube_room_agent.nav.config import load_yaml  # noqa: E402
 from cube_room_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E402
 from cube_room_agent import runner  # noqa: E402
@@ -102,13 +105,23 @@ def test_surfaces_out_of_range_still_clear_the_way_to_them():
         volume.integrate(far, K, FORWARD, 0.1, 5.0, 2, carve_to=6.0)
 
 
-def test_opened_door_leaves_a_passable_doorway():
-    """Seeds whose doorway used to stay blocked, with the goal in plain view."""
-    warm_up()
+def small_config(decoys):
+    """Eight cells and one locked door: whole episodes in a fraction of the steps."""
     config = load_yaml(CONFIG_DIR / "miniworld_slam.yaml")
+    config["env"] = {
+        "cells_per_side": 2, "merged_rooms": 1,
+        "locked_doors": 1, "decoy_doors": decoys, "decoy_keys": decoys,
+    }
+    return config
+
+
+def test_opened_door_leaves_a_passable_doorway():
+    """The goal is in plain view behind this door, so nothing else is worth a look."""
+    warm_up()
+    config = small_config(decoys=0)
     loop = make_miniworld_loop(config)
     policy = HeuristicPolicy(**{**config["policy"], "alpha": 0.5})
-    result = EpisodeRunner(loop, policy).run(110, 3000)
+    result = EpisodeRunner(loop, policy).run(10, 3000)
     loop.adapter.close()
     opening = result.decisions.index("DOOR_OPEN_ACTION")
     after = result.decisions[opening:]
@@ -132,75 +145,126 @@ def world():
     env.close()
 
 
-def free_path(env, room, doorway):
-    """Straight line from a room's center through one of its doorways."""
-    beyond = doorway.center + (doorway.center - room.center) * 0.3
+def free_path(env, doorway):
+    """Straight line from the middle of a cell through its doorway."""
     lead = doorway.center.copy()
-    lead[doorway.axis] = room.center[doorway.axis]
+    lead[doorway.axis] = env._middle_of(doorway.face[0])[doorway.axis]
+    beyond = doorway.center + (doorway.center - lead) * 0.3
     return [np.linspace(a, b, 40) for a, b in ((lead, doorway.center), (doorway.center, beyond))]
 
 
-def test_layouts_are_solvable_and_never_use_sealed_rooms(world):
-    sealed = vertical = 0
-    offsets = []
+def rooms_reached(env, opened):
+    """Numbers of the rooms open to the agent once these locked doors are."""
+    reached, before = {env.start_room.index}, 0
+    while len(reached) > before:
+        before = len(reached)
+        for door in (*env.openings, *opened):
+            if reached & set(door.rooms):
+                reached |= set(door.rooms)
+    return reached
+
+
+def test_layouts_are_solvable_in_the_order_of_their_doors(world):
+    vertical = outer = 0
+    offsets, needed = [], set()
     for seed in range(60):
         world.reset(seed=seed)
-        assert len(world.rooms) == 8 and world.reachable <= set(CELLS)
-        sealed += len(world.reachable) < 8
-        (key,) = [e for e in world.entities if isinstance(e, ColoredKey)]
+        cells = [c for room in world.rooms for c in room.cells]
+        assert len(cells) == len(set(cells)) == 27 and len(world.rooms) < 27
+        for room in world.rooms:  # Merged cells form a box.
+            sides = np.ptp(room.cells, axis=0) + 1
+            assert np.prod(sides) == len(room.cells)
+            assert np.allclose(room.high - room.low, sides * 3.8 - 0.2)
         assert world.start_room.point_inside(world.agent.pos)
-        assert world.key_room.point_inside(middle(key))
         assert world.goal_room.point_inside(middle(world.goal))
-        used = {world.start_room.index, world.key_room.index, world.goal_room.index}
-        assert len(used) == 3
 
-        # Reached without the locked door: the start and the key, not the goal.
-        openings = [d.rooms for d in world.doorways]
-        side = world._connected(world.start_room.index, openings)
-        assert world.key_room.index in side and world.goal_room.index not in side
-        assert side | {world.goal_room.index} == world.reachable
-        assert world.locked_doorway.rooms[0] in world.reachable
-        assert world.locked_doorway.rooms[1] in world.reachable
+        opened = []
+        assert world.goal_room.index not in rooms_reached(world, opened)
+        for door in world.locked:
+            reached = rooms_reached(world, opened)
+            assert world.key_rooms[door.color].index in reached and set(door.rooms) & reached
+            assert not set(door.rooms) <= reached, "a way around the lock"
+            opened.append(door)
+        assert len(rooms_reached(world, opened)) == len(world.rooms)
+        needed.add(min(
+            count for count in range(1, 4) for some in itertools.combinations(world.locked, count)
+            if world.goal_room.index in rooms_reached(world, some)
+        ))
 
-        for door in (*world.doorways, world.locked_doorway):
-            a, b = door.rooms
-            assert sum(abs(p - q) for p, q in zip(a, b)) == 1 and a[door.axis] != b[door.axis]
+        for door in (*world.openings, *world.locked, *world.decoys):
             vertical += door.axis == 1
-            lateral = np.delete(door.center - world.cells[a].center, door.axis)
+            outer += len(door.rooms) == 1
+            lateral = np.delete(door.center - world._middle_of(door.face[0]), door.axis)
             assert (np.abs(lateral) <= world.room_size / 2 - world.DOORWAY / 2).all()
             offsets.append(lateral)
-    assert 0 < sealed < 60 and vertical > 60
+        assert all(len(door.rooms) == 2 for door in (*world.openings, *world.locked))
+    assert vertical > 60 and 30 < outer < 90 and len(needed) > 1
     assert (np.ptp(offsets, axis=0) > 1.5).all(), "doors must move around on the wall"
+
+
+def test_some_keys_and_doors_have_no_counterpart(world):
+    for seed in range(20):
+        world.reset(seed=seed)
+        keys = [key.color for key in world.keys]
+        assert len(set(keys)) == len(keys) == 5 and len(world.doors) == 5
+        assert {d.color for d in world.locked} < set(keys)
+        assert not {d.color for d in world.decoys} & set(keys)
+        assert set(keys) | {d.color for d in world.doors} == set(LOCK_COLORS)
+
+
+def test_impossible_worlds_are_refused():
+    for wrong in (dict(locked_doors=0), dict(locked_doors=5, decoy_doors=3), dict(room_size=2.0)):
+        with pytest.raises(ValueError):
+            CubeWorld(**wrong)
+
+
+def test_a_key_opens_only_its_door_and_stays_in_it(world):
+    world.reset(seed=0)
+    door, other = world.doors[:2]
+    key = next(k for k in world.keys if k.color == door.color)
+    wrong = next(k for k in world.keys if k.color not in (door.color, other.color))
+
+    def face_door():
+        axis = door.doorway.axis
+        away = np.eye(3)[axis] * np.sign(
+            world._middle_of(door.doorway.face[0])[axis] - middle(door)[axis]
+        )
+        look_from(world, middle(door) + away * 0.9 + 0.35 * np.eye(3)[(axis + 1) % 3], middle(door))
+
+    for held, opens in ((None, False), (wrong, False), (key, True)):
+        world.agent.carrying = held
+        face_door()
+        assert world.toggle() == opens and (door in world.shut_doors) != opens
+        assert world.agent.carrying is (None if opens else held)
+    assert other in world.shut_doors and not world.toggle()
 
 
 def test_seed_fixes_the_layout(world):
     def layout(seed):
         world.reset(seed=seed)
-        doors = [d.center for d in (*world.doorways, world.locked_doorway)]
-        return np.concatenate([world.agent.pos, middle(world.goal), *doors])
+        doors = [d.center for d in (*world.openings, *world.locked, *world.decoys)]
+        return np.concatenate([world.agent.pos, middle(world.goal), *map(middle, world.keys), *doors])
 
     first, other = layout(5), layout(6)
     np.testing.assert_array_equal(layout(5), first)
-    assert not np.array_equal(first, other)
+    assert not np.array_equal(first[:6], other[:6])
 
 
 def test_openings_are_passable_and_everything_else_is_solid(world):
     radius = world.AGENT_RADIUS
     for seed in range(10):
         world.reset(seed=seed)
-        world.entities = [world.door]
-        for door in world.doorways:
-            for leg in free_path(world, world.cells[door.rooms[0]], door):
+        world.entities = list(world.doors)
+        for door in world.openings:
+            for leg in free_path(world, door):
                 assert min(map(world.wall_distance, leg)) > radius
-        assert world._collides(world.locked_doorway.center)
-        walls = {frozenset(d.rooms) for d in (*world.doorways, world.locked_doorway)}
-        for a in CELLS:
-            for axis in range(3):
-                b = tuple(1 - c if i == axis else c for i, c in enumerate(a))
-                if frozenset((a, b)) not in walls:
-                    middle_of_wall = world.cells[a].center.copy()
-                    middle_of_wall[axis] = 0.0
-                    assert world._collides(middle_of_wall)
+        assert all(world._collides(door.center) for door in (*world.locked, *world.decoys))
+        for (cell, axis, side), beyond in world._faces():
+            inner = beyond is not None and world.room_at[cell] == world.room_at[beyond]
+            across = np.array(cell, float)
+            across[axis] += side - 0.5
+            if (cell, axis, side) not in world._holes:
+                assert world._collides(world._middle_of(across)) != inner
 
 
 def test_flies_along_every_axis_and_stops_at_walls(world):
@@ -265,35 +329,56 @@ def look_from(env, position, target):
 @pytest.mark.parametrize("seed", range(6))
 def test_detector_and_tracker_locate_objects_at_any_height(world, seed):
     world.reset(seed=seed)
-    (key,) = [e for e in world.entities if isinstance(e, ColoredKey)]
-    door = world.locked_doorway
-    outside = next(r for r in door.rooms if r != world.goal_room.index)
-    targets = {
-        EntityType.DOOR: (world.door, world.cells[outside]),
-        EntityType.GOAL: (world.goal, world.goal_room),
-        EntityType.KEY: (key, world.key_room),
-    }
+    targets = [(d, EntityType.DOOR, world._middle_of(d.doorway.face[0])) for d in world.doors]
+    targets += [(k, EntityType.KEY, world.key_rooms[k.color].center) for k in world.keys]
+    targets += [(world.goal, EntityType.GOAL, world.goal_room.center)]
     detector, tracker = ColorShapeDetector(), SemanticTracker()
-    for kind, (entity, room) in targets.items():
-        # From 1.8 m away towards the middle of the room, looking straight at it.
-        away = room.center - middle(entity)
+    for entity, kind, inside in targets:
+        # From 1.8 m away towards the middle of the room, looking straight at it,
+        # and once more from the side: a key seen edge-on is not recognized.
+        away = inside - middle(entity)
         away = away if np.linalg.norm(away) > 0.3 else np.array([1.0, 0.2, 0.3])
-        spot = middle(entity) + away / np.linalg.norm(away) * 1.8
-        view = look_from(world, spot, middle(entity))
-        for step in range(3):
-            tracker.update(view, detector(view), step)
-        track = next(t for t in tracker.tracks if t.entity_type == kind)
+        away /= np.linalg.norm(away)
+        side = np.cross(away, np.eye(3)[np.abs(away).argmin()])
+        for direction in (away, away + 0.5 * side):
+            spot = middle(entity) + direction / np.linalg.norm(direction) * 1.8
+            view = look_from(world, spot, middle(entity))
+            for step in range(3):
+                tracker.update(view, detector(view), step)
+        color = COLOR_INDEX[entity.color]
+        track = next(t for t in tracker.tracks if (t.entity_type, t.color) == (kind, color))
         assert math.dist(track.position, Z_UP[:3, :3] @ middle(entity)) < 0.35
 
     state = MentalMapState.empty((160,) * 3, 0.08, (-6.4,) * 3)
     tracker.write_entities(state)
-    assert {e.entity_type for e in state.iter_entities()} == set(targets)
-    assert not state.unidentified
+    found = {(e.entity_type, e.color) for e in state.iter_entities()}
+    assert found == {(kind, COLOR_INDEX[e.color]) for e, kind, _ in targets}
+
+
+def test_nothing_is_mistaken_for_an_object_of_another_color(world):
+    """Seven colors leave little room between their hues."""
+    detector, rng = ColorShapeDetector(), np.random.default_rng(0)
+    seen = set()
+    for seed in range(12):
+        world.reset(seed=seed)
+        objects = [
+            (COLOR_INDEX[e.color], Z_UP[:3, :3] @ middle(e))
+            for e in world.entities if e is not world.agent
+        ]
+        for _ in range(25):
+            room = world.rooms[rng.integers(len(world.rooms))]
+            spot = rng.uniform(room.low + 0.4, room.high - 0.4)
+            for found in detector(look_from(world, spot, spot + rng.normal(size=3))):
+                # A clipped door is centered on the part in view.
+                near = [c for c, p in objects if math.dist(p, found.position) < 1.3]
+                assert found.color in near
+                seen.add(found.color)
+    assert len(seen) == 8
 
 
 def test_clipped_key_is_remembered_but_not_identified(world):
     world.reset(seed=0)
-    (key,) = [e for e in world.entities if isinstance(e, ColoredKey)]
+    key = world.keys[0]
     world.entities = [key]
     key.pos = world.start_room.center.copy()
     detector, tracker = ColorShapeDetector(), SemanticTracker()
@@ -324,20 +409,20 @@ def test_clipped_key_is_remembered_but_not_identified(world):
 @pytest.mark.parametrize("seed", range(6))
 def test_key_in_front_of_its_door_is_not_merged_with_it(world, seed):
     world.reset(seed=seed)
-    (key,) = [e for e in world.entities if isinstance(e, ColoredKey)]
-    outside = next(r for r in world.locked_doorway.rooms if r != world.goal_room.index)
-    door = middle(world.door)
-    away = world.cells[outside].center - door
+    panel = world.doors[0]
+    key = next(k for k in world.keys if k.color == panel.color)
+    door = middle(panel)
+    away = world._middle_of(panel.doorway.face[0]) - door
     away /= np.linalg.norm(away)
     key.pos = key.pos + door + 1.1 * away - middle(key)
-    world.entities = [key, world.door]
+    world.entities = [key, panel]
     detections = ColorShapeDetector()(look_from(world, door + 2.2 * away, door))
     (found,) = [d for d in detections if d.entity_type == EntityType.KEY]
     assert found.complete and math.dist(found.position, Z_UP[:3, :3] @ middle(key)) < 0.25
     # The key hides the middle of the door, so what shows are parts of the panel.
     parts = [Z_UP[:3, :3].T @ d.position - door for d in detections if d is not found]
     assert parts and all(np.abs(p).max() < 0.65 for p in parts)
-    assert all(abs(p[world.locked_doorway.axis]) < 0.1 for p in parts)
+    assert all(abs(p[panel.doorway.axis]) < 0.1 for p in parts)
     assert not any(d.complete for d in detections if d is not found)
 
 
@@ -375,20 +460,25 @@ def test_absence_counts_only_within_detection_range():
         assert bool(tracker.tracks) == survives
 
 
-# The locked door is in a wall, then in a floor or ceiling.
-@pytest.mark.parametrize("seed", [105, 107])
-def test_key_door_goal_with_ground_truth_pose_and_depth(seed):
-    config = load_yaml(CONFIG_DIR / "miniworld_slam.yaml")
+# Eight cells. First the wrong key is in the way of the right one; then the locked
+# door is in a floor or ceiling.
+@pytest.mark.parametrize("seed, decoys", [(5, 1), (9, 0)])
+def test_key_door_goal_with_ground_truth_pose_and_depth(seed, decoys):
+    config = small_config(decoys)
     warm_up()
     loop = make_miniworld_loop(config)
     result = EpisodeRunner(loop, HeuristicPolicy(**config["policy"])).run(seed, config["max_steps"])
     assert result.success and result.collisions == 0
     kinds = [k for k in result.decisions if k not in ("FRONTIER", "NONE")]
     assert kinds.index("KEY_PICKUP") < kinds.index("DOOR_OPEN_ACTION") < kinds.index("GOAL")
-    # Both removals must have been carved out of the map.
-    remaining = {e.entity_type for e in loop.state.iter_entities()}
-    assert not remaining & {EntityType.KEY, EntityType.DOOR}
-    assert not (loop.state.occ == CellState.CLOSED_DOOR).any()
+    assert ("DROP_KEY" in kinds) == bool(decoys)
+    # What was used must have been carved out of the map, and nothing else.
+    used = COLOR_INDEX[loop.adapter.env.locked[0].color]
+    remaining = {(e.entity_type, e.color) for e in loop.state.iter_entities()}
+    assert not remaining & {(EntityType.KEY, used), (EntityType.DOOR, used)}
+    if not decoys:
+        assert not remaining - {(EntityType.GOAL, GREEN)}
+        assert not (loop.state.occ == CellState.CLOSED_DOOR).any()
     assert np.mean(result.replan_ms) < 25.0
 
 

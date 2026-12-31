@@ -1,4 +1,4 @@
-"""PPO training and paired evaluation of the learned frontier choice in 3D.
+"""PPO training and paired evaluation of the learned decisions in 3D.
 
     python -m cube_room_agent.train_explorer --out runs/explorer
     python -m cube_room_agent.train_explorer --out runs/explorer --resume
@@ -28,7 +28,7 @@ import torch
 import torch.distributed as dist
 import torch.nn as nn
 
-from .core.candidate import FRONTIER, Candidate
+from .core.candidate import Candidate
 from .core.mental_map import MentalMapState
 from .nav.config import load_yaml
 from .policy.explorer import (
@@ -53,23 +53,29 @@ UNSOLVED_COST = 1.0
 
 
 class _AskingPolicy(CommittedExplorer):
-    """Notes down the options whenever there is a frontier to decide on."""
+    """Notes down the options whenever there is something to decide."""
 
     def reset(self) -> None:
         super().reset()
         self.options: List[Candidate] = []
 
-    def decide(self, state: MentalMapState, frontiers: List[Candidate]) -> Optional[Candidate]:
-        self.options, scores = shortlist(self, state, frontiers)
+    def decide(self, state: MentalMapState, options: List[Candidate]) -> Candidate:
+        self.options, scores = shortlist(self, state, options)
         self.observation = encode(self, state, self.options, scores)
         return self.options[0]
 
-    def head_for(self, option: Candidate) -> None:
-        self._active_frontier = option.target_cell
+    def _note(self, state: MentalMapState, choice: Optional[Candidate]) -> None:
+        if not self.options:  # Otherwise `settle` follows with the actual choice.
+            super()._note(state, choice)
+
+    def settle(self, state: MentalMapState, index: int) -> Candidate:
+        option, self.options = self.options[index], []
+        self._note(state, option)
+        return option
 
 
 class ExplorationEnv:
-    """The agent loop, paused whenever there is a choice between frontiers.
+    """The agent loop, paused whenever there is something to decide.
 
     The interface mirrors gymnasium's, except that an episode may finish without
     ever offering a choice; `reset` then moves on to the next seed.
@@ -93,9 +99,7 @@ class ExplorationEnv:
 
     def step(self, index: int) -> Tuple[Observation, float, bool, Dict[str, Any]]:
         plan, reason = self._pending
-        option = self.policy.options[index]
-        self.policy.head_for(option)
-        self.loop.commit(plan, option, reason)
+        self.loop.commit(plan, self.policy.settle(self.loop.state, index), reason)
         return self._run()
 
     def _run(self) -> Tuple[Optional[Observation], float, bool, Dict[str, Any]]:
@@ -104,15 +108,14 @@ class ExplorationEnv:
         while True:
             reason = loop.replan_reason()
             if reason is not None:
-                self.policy.options = []
                 plan = loop.plan()
                 choice = self.policy.select(loop.state, plan.candidates)
-                if choice is not None and choice.kind == FRONTIER and self.policy.options:
+                if self.policy.options:
                     self._pending = plan, reason
                     observation = self.policy.observation
-                    rest, first, carrying, opened = loop.adapter.shortest_finish()
+                    rest, first, carrying, doors = loop.adapter.shortest_finish()
                     observation["oracle"] = np.array(
-                        [-rest * STEP_COST, -first * STEP_COST, carrying, opened], np.float32
+                        [-rest * STEP_COST, -first * STEP_COST, carrying, doors / 4], np.float32
                     )
                     return observation, (before - self.steps) * STEP_COST, False, {}
                 loop.commit(plan, choice, reason)
@@ -355,9 +358,12 @@ def _evaluate_one(job: Tuple[str, Optional[str], int, bool]) -> Tuple[str, int, 
     if tsdf not in _LOOPS:
         os.nice(10)
         torch.set_num_threads(1)
+        # The TSDF would start a thread per core in every one of these processes.
+        cores = sorted(os.sched_getaffinity(0))
+        os.sched_setaffinity(0, {cores[mp.current_process()._identity[-1] % len(cores)]})
         warm_up()
         _LOOPS[tsdf] = make_miniworld_loop(config, raycast=not tsdf)
-    policy = HeuristicPolicy(**config["policy"])
+    policy = (CommittedExplorer if name == GUARDED else HeuristicPolicy)(**config["policy"])
     if checkpoint is not None:
         policy = LearnedExplorer.load(checkpoint, **config["policy"])
     result = EpisodeRunner(_LOOPS[tsdf], policy).run(seed, config["max_steps"])
@@ -367,13 +373,16 @@ def _evaluate_one(job: Tuple[str, Optional[str], int, bool]) -> Tuple[str, int, 
 
 
 _LOOPS: Dict[bool, AgentLoop] = {}  # One per evaluation process.
+# The rules with the same guard against circling as the network, which is what an
+# untrained network amounts to. The gap to this one is what training has brought.
+GUARDED = "heuristic, guarded"
 
 
 def evaluate(
     checkpoints: List[Path], seeds: List[int], workers: int, tsdf: bool
 ) -> Dict[str, Dict[str, Any]]:
     """Every policy on the same layouts, compared seed by seed with the heuristic."""
-    policies: Dict[str, Optional[str]] = {"heuristic": None}
+    policies: Dict[str, Optional[str]] = {"heuristic": None, GUARDED: None}
     policies.update({str(path): str(path) for path in checkpoints})
     jobs = [(name, path, seed, tsdf) for seed in seeds for name, path in policies.items()]
     steps: Dict[str, Dict[int, int]] = {name: {} for name in policies}
@@ -414,7 +423,7 @@ def main() -> None:
     parser.add_argument("--decisions", type=int, default=1_000_000)
     parser.add_argument("--workers", type=int, default=len(os.sched_getaffinity(0)))
     parser.add_argument("--batch", type=int, default=6144, help="decisions per update")
-    parser.add_argument("--max-steps", type=int, default=6000, help="per training episode")
+    parser.add_argument("--max-steps", type=int, default=15000, help="per training episode")
     parser.add_argument("--keep-every", type=int, default=20, help="iterations per snapshot")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=3)

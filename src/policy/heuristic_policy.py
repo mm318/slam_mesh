@@ -57,13 +57,17 @@ class HeuristicPolicy:
     def select(
         self, map_state: MentalMapState, candidates: List[Candidate]
     ) -> Optional[Candidate]:
-        choice = self._choose(map_state, candidates)
+        choice = self.advise(map_state, candidates)
+        self._note(map_state, choice)
+        return choice
+
+    def _note(self, state: MentalMapState, choice: Optional[Candidate]) -> None:
+        """Remember what was chosen."""
         self._active_frontier = (
             choice.target_cell if choice is not None and choice.kind == FRONTIER else None
         )
         if choice is not None and choice.kind in (CLEAR_BLOCKER, KEY_PICKUP):
             self._moves[self._identity(choice.entity)] += 1
-        return choice
 
     def utility(self, state: MentalMapState, frontier: Candidate) -> float:
         gain = frontier.frontier_size if frontier.unseen is None else frontier.unseen
@@ -94,7 +98,8 @@ class HeuristicPolicy:
         """Which of the frontiers (at least one) to head for."""
         return max(frontiers, key=lambda c: (self.utility(state, c), c.target_cell))
 
-    def _choose(self, state: MentalMapState, candidates: List[Candidate]) -> Optional[Candidate]:
+    def advise(self, state: MentalMapState, candidates: List[Candidate]) -> Optional[Candidate]:
+        """What the rules would do."""
         by_kind = {kind: [c for c in candidates if c.kind == kind] for kind in
                    (GOAL, DOOR_OPEN_ACTION, KEY_PICKUP, FRONTIER, DROP_KEY, CLEAR_BLOCKER)}
         drop = _nearest(by_kind[DROP_KEY])

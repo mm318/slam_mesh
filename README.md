@@ -57,12 +57,12 @@ python -m cube_room_agent.runner --episodes 50
 
 # 3D: exact pose and depth from the simulator, with the trained policy
 python -m cube_room_agent.runner --backend miniworld --episodes 1 --groundtruth \
-  --policy models/pick_393216.pt --rrd runs/3d.rrd
+  --policy models/decide_356352.pt --rrd runs/3d.rrd
 ```
 
 Open the recording with `rerun runs/3d.rrd` to watch the map, frontiers, path, and
 decisions. Without `--groundtruth`, 3D runs use live SLAM, which needs step 5.
-Without `--policy` a hand-written heuristic chooses the frontiers. The
+Without `--policy` hand-written rules make the decisions instead. The
 seed (`--seed`) determines the rooms, doors, and objects; there is no scene file,
 [cube_world.py](src/envs/cube_world.py) builds them.
 
@@ -100,13 +100,13 @@ minutes:
 
 ```bash
 python -m cube_room_agent.runner --backend miniworld --episodes 1 \
-  --policy models/pick_393216.pt --rrd runs/live.rrd
+  --policy models/decide_356352.pt --rrd runs/live.rrd
 ```
 
 ## 6. Train
 
 ```bash
-# 3D: which frontier to explore next. Takes a few hours on 8 cores; --resume continues.
+# 3D: every decision of the agent. Takes about 9 hours on 8 cores; --resume continues.
 python -m cube_room_agent.train_explorer --out runs/explorer
 python -m cube_room_agent.train_explorer --evaluate runs/explorer/model.pt --tsdf
 

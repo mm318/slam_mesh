@@ -1,4 +1,4 @@
-"""The learned frontier choice in 3D and the ray-cast world it trains in."""
+"""The learned decisions in 3D and the ray-cast world they are trained in."""
 
 import math
 
@@ -11,21 +11,36 @@ pytest.importorskip(
     "cube_room_agent.adapters._slam_bridge", reason="C++ bridge not built", exc_type=ImportError
 )
 
-from cube_room_agent.core.candidate import FRONTIER, KEY_PICKUP, NAVIGATE, PICKUP  # noqa: E402
-from cube_room_agent.core.candidate import Candidate  # noqa: E402
+from cube_room_agent.core.candidate import (  # noqa: E402
+    DOOR_OPEN_ACTION,
+    DROP,
+    DROP_KEY,
+    FRONTIER,
+    GOAL,
+    KEY_PICKUP,
+    NAVIGATE,
+    PICKUP,
+    TOGGLE,
+    Candidate,
+)
 from cube_room_agent.core.mental_map import (  # noqa: E402
     AgentState,
     CellState,
+    DoorState,
     EntityType,
     MentalMapState,
     SemanticEntity,
 )
-from cube_room_agent.envs.cube_world import ColoredKey, middle  # noqa: E402
+from cube_room_agent.adapters.semantics import COLOR_INDEX  # noqa: E402
+from cube_room_agent.envs.cube_world import middle  # noqa: E402
 from cube_room_agent.nav.config import load_yaml  # noqa: E402
 from cube_room_agent.nav.controller import VelocityCommand  # noqa: E402
 from cube_room_agent.policy.explorer import (  # noqa: E402
     BLOCK,
-    MAX_FRONTIERS,
+    KINDS,
+    MAX_OPTIONS,
+    OPTION_FEATURES,
+    PLANES,
     SIDE,
     CommittedExplorer,
     ExplorerNet,
@@ -39,12 +54,32 @@ from cube_room_agent.policy.heuristic_policy import HeuristicPolicy  # noqa: E40
 from cube_room_agent.runner import EpisodeRunner, make_miniworld_loop, warm_up  # noqa: E402
 from cube_room_agent.train_explorer import CONFIG, ExplorationEnv  # noqa: E402
 
+torch.set_num_threads(1)  # As the runner does; small networks gain nothing from more.
 CFG = load_yaml(CONFIG)
+# Eight cells with one locked door, one that no key fits, and one useless key: every
+# kind of decision in a tenth of the time that the full cube takes.
+SMALL = {
+    **CFG,
+    "env": {
+        "room_size": 3.6, "cells_per_side": 2, "merged_rooms": 1,
+        "locked_doors": 1, "decoy_doors": 1, "decoy_keys": 1,
+    },
+    "slam": {**CFG["slam"], "map_cells": 128},
+}
+RED, BLUE, YELLOW = 0, 2, 4
 
 
 @pytest.fixture(scope="module")
 def loop():
     warm_up()
+    loop = make_miniworld_loop(SMALL, raycast=True)
+    yield loop
+    loop.adapter.close()
+
+
+@pytest.fixture(scope="module")
+def cube():
+    """The full world, for tests that play no whole episode."""
     loop = make_miniworld_loop(CFG, raycast=True)
     yield loop
     loop.adapter.close()
@@ -66,22 +101,62 @@ def frontiers(count=6, seed=0):
     ]
 
 
-def test_an_untrained_explorer_is_the_heuristic():
+def thing(kind, color, cell, state=0):
+    return SemanticEntity(kind, color, state, cell, tuple(0.12 * c for c in cell), 0)
+
+
+def locks_state(held=None):
+    """A red door with its key, a blue door without one, and a yellow key without a door.
+
+    Returns the state and one candidate per thing to do about them.
+    """
     state = sample_state()
+    state.agent.inventory = held and (EntityType.KEY, held - 1)
+    goal = thing(EntityType.GOAL, 1, (38, 22, 30))
+    red, blue = (
+        thing(EntityType.DOOR, c, cell, DoorState.LOCKED)
+        for c, cell in ((RED, (39, 30, 30)), (BLUE, (30, 39, 30)))
+    )
+    keys = [thing(EntityType.KEY, RED, (22, 30, 25)), thing(EntityType.KEY, YELLOW, (30, 22, 35))]
+    keys = [k for k in keys if held is None or k.color != held - 1]
+    for entity in (goal, red, blue, *keys):
+        state.entities[entity.grid_pos] = entity
+    options = {GOAL: Candidate(GOAL, goal.grid_pos, 14, NAVIGATE, goal)}
+    if held is None:
+        options[KEY_PICKUP] = Candidate(KEY_PICKUP, keys[0].grid_pos, 12, PICKUP, keys[0])
+        options["loose"] = Candidate(KEY_PICKUP, keys[1].grid_pos, 8, PICKUP, keys[1])
+    else:
+        options[DROP_KEY] = Candidate(DROP_KEY, (31, 31, 31), 1, DROP)
+        if held - 1 == RED:
+            options[DOOR_OPEN_ACTION] = Candidate(DOOR_OPEN_ACTION, red.grid_pos, 9, TOGGLE, red)
+    return state, options
+
+
+def test_an_untrained_explorer_is_the_heuristic():
     learned, rules = (
         LearnedExplorer(ExplorerNet(), **CFG["policy"]), CommittedExplorer(**CFG["policy"])
     )
-    for seed in range(20):
+    chosen = set()
+    for seed in range(6):
         options = frontiers(seed=seed)
-        assert learned.select(state, options) is rules.select(state, options)
+        for held in (None, 1 + RED, 1 + YELLOW):
+            state, things = locks_state(held)
+            for left_out in (set(), {GOAL}, {GOAL, DOOR_OPEN_ACTION}, set(things)):
+                offered = options + [c for k, c in things.items() if k not in left_out]
+                for policy in (learned, rules):
+                    policy.reset()
+                choice = learned.select(state, offered)
+                assert choice is rules.select(state, offered)
+                chosen.add(choice.kind)
+    assert {GOAL, DOOR_OPEN_ACTION, KEY_PICKUP, FRONTIER} <= chosen
 
 
 def test_a_choice_stands_until_the_map_has_grown():
     """Deciding afresh each time could alternate between two frontiers forever."""
 
     class Fickle(CommittedExplorer):
-        def decide(self, state, frontiers):
-            return next(c for c in frontiers if not self.is_active(c.target_cell))
+        def decide(self, state, options):
+            return next(c for c in options if not self.is_active(c.target_cell))
 
     policy, state = Fickle(**CFG["policy"]), sample_state()
     near, far = [
@@ -90,19 +165,96 @@ def test_a_choice_stands_until_the_map_has_grown():
     ]
     first = policy.select(state, [near, far])
     assert all(policy.select(state, [near, far]) is first for _ in range(5))
-    state.occ[40:42, 20:40, 20:40] = CellState.FREE
+    state.occ[40:50, 20:40, 20:40] = CellState.FREE
     second = policy.select(state, [near, far])
     assert second is not first
     assert policy.select(state, [first]) is first, "a frontier that is gone frees the choice"
 
 
-def test_rules_still_come_first():
-    state = sample_state()
-    key = SemanticEntity(EntityType.KEY, 2, 0, (25, 25, 25), (3.0, 3.0, 3.0), 0)
-    state.entities[key.grid_pos] = key
-    pickup = Candidate(KEY_PICKUP, key.grid_pos, 60, PICKUP, key)
+def test_what_came_to_nothing_waits_for_its_turn():
+    """Trained policies used to return to the same useless frontier forever."""
+    policy, state = CommittedExplorer(**CFG["policy"]), sample_state()
+    policy.decide = lambda state, options: options[0]
+    options = [
+        Candidate(FRONTIER, cell, 10, NAVIGATE, frontier_size=20, unseen=500.0)
+        for cell in ((22, 30, 30), (38, 30, 30), (30, 38, 30))
+    ]
+    first, second, third = options
+    assert policy.select(state, options) is first
+    # Each is blacklisted after a visit, but only until the next one is reached.
+    assert policy.select(state, [second, third]) is second
+    assert policy.select(state, [first, third]) is third
+    # A lone option is taken however often it failed, and does not reset the others.
+    assert policy.select(state, [first]) is first
+    assert policy.select(state, [second, third]) is second
+    assert policy.select(state, options) is second, "it stands while it is on offer"
+    assert policy.select(state, [first, third]) is third
+    state.occ[40:50, 20:40, 20:40] = CellState.FREE
+    assert policy.select(state, options) is first, "news gives every option a new chance"
+
+
+class Likes(torch.nn.Module):
+    """A correction that wants one kind of option, whatever the rules say."""
+
+    def __init__(self, kind):
+        super().__init__()
+        self.column = KINDS.index(kind) - len(KINDS) - 8  # Two for each of four landmarks.
+
+    def forward(self, features):
+        return 1e3 * features[..., self.column :][..., :1]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_one_network_decides_about_every_kind_of_option(kind):
     policy = LearnedExplorer(ExplorerNet(), **CFG["policy"])
-    assert policy.select(state, [*frontiers(), pickup]) is pickup
+    policy.net.correct = Likes(kind)
+    state, things = locks_state(1 + RED if kind in (DOOR_OPEN_ACTION, DROP_KEY) else None)
+    assert policy.select(state, [*frontiers(), *things.values()]).kind == kind
+
+
+def test_a_key_that_was_put_down_waits_for_news():
+    """Otherwise a policy without memory could pick it up and drop it forever."""
+    policy = CommittedExplorer(**CFG["policy"])
+    policy.decide = lambda state, options: next(
+        (c for c in options if c.kind in (KEY_PICKUP, DROP_KEY)), options[0]
+    )
+    holding, in_hand = locks_state(1 + YELLOW)
+    assert policy.select(holding, [*frontiers(), in_hand[DROP_KEY]]).kind == DROP_KEY
+    state, things = locks_state()
+    both = [*frontiers(), things["loose"], things[KEY_PICKUP]]
+    assert policy.select(state, both) is things[KEY_PICKUP]
+    assert policy.select(state, [*frontiers(), things["loose"]]).kind == FRONTIER
+    assert policy.select(state, [things["loose"]]) is things["loose"], "nothing else is left"
+    state.occ[40:50, 20:40, 20:40] = CellState.FREE
+    assert policy.select(state, [*frontiers(), things["loose"]]).kind == KEY_PICKUP
+
+
+def test_a_key_that_was_put_down_does_not_wait_for_useless_frontiers():
+    """It may lie in the very doorway that keeps the agent from them."""
+    policy = CommittedExplorer(**CFG["policy"])
+    holding, in_hand = locks_state(1 + YELLOW)
+    policy.select(holding, [in_hand[DROP_KEY]])
+    state, things = locks_state()
+    one, other = [
+        Candidate(FRONTIER, cell, 5, NAVIGATE, frontier_size=20, unseen=500.0)
+        for cell in ((22, 38, 38), (38, 38, 38))
+    ]
+    # The blacklist hides either while the agent is on its way to the other.
+    chosen = [policy.select(state, [f, things["loose"]]) for f in (one, other, one)]
+    assert chosen[0] is one and chosen[1] is other and chosen[2] is things["loose"]
+
+
+def test_a_key_is_put_down_only_for_another():
+    policy = CommittedExplorer(**CFG["policy"])
+    policy.decide = lambda state, options: next(
+        (c for c in options if c.kind == DROP_KEY), options[0]
+    )
+    state, things = locks_state(1 + YELLOW)
+    options = [*frontiers(), things[DROP_KEY]]
+    assert policy.select(state, options).kind == DROP_KEY
+    policy.reset()
+    del state.entities[(22, 30, 25)]  # The other key.
+    assert policy.select(state, options).kind == FRONTIER
 
 
 def test_the_correction_can_overrule_the_heuristic():
@@ -115,7 +267,7 @@ def test_the_correction_can_overrule_the_heuristic():
 
     class Longest(torch.nn.Module):
         def forward(self, _):
-            return 1e3 * batch["frontiers"][..., 5:6]
+            return 1e3 * batch["options"][..., 5:6]
 
     net.correct = Longest()
     assert policy.select(state, options).path_len == max(c.path_len for c in options)
@@ -124,10 +276,10 @@ def test_the_correction_can_overrule_the_heuristic():
 def test_foresight_teaches_the_encoder_and_leaves_its_target_alone():
     net = ExplorerNet()
     foresight = Foresight(net)
-    maps = torch.randint(0, 256, (4, 6, SIDE, SIDE, SIDE), dtype=torch.uint8)
+    maps = torch.randint(0, 256, (4, PLANES, SIDE, SIDE, SIDE), dtype=torch.uint8)
     batch = {
-        "map": maps, "frontiers": torch.randn(4, MAX_FRONTIERS, 21),
-        "blocks": torch.zeros(4, MAX_FRONTIERS, dtype=torch.long),
+        "map": maps, "options": torch.randn(4, MAX_OPTIONS, OPTION_FEATURES),
+        "blocks": torch.zeros(4, MAX_OPTIONS, dtype=torch.long),
     }
     z, each = net.look(batch)
     alive = torch.tensor([1.0, 1.0, 0.0, 1.0])
@@ -160,11 +312,14 @@ def test_map_blocks_are_centered_on_the_agent_and_count_cells():
     assert planes[1].sum() * BLOCK**3 == pytest.approx(20**3, rel=0.01)
 
 
-def test_more_frontiers_than_slots_keeps_the_best():
-    state, policy = sample_state(), HeuristicPolicy(**CFG["policy"])
-    options = frontiers(MAX_FRONTIERS + 10)
+def test_more_options_than_slots_keeps_the_best_and_everything_but_frontiers():
+    policy = HeuristicPolicy(**CFG["policy"])
+    state, things = locks_state()
+    del things[GOAL], things[KEY_PICKUP]
+    options = [*frontiers(MAX_OPTIONS + 10), *things.values()]
     listed, scores = shortlist(policy, state, options)
-    assert len(listed) == MAX_FRONTIERS and listed[0] is policy.explore(state, options)
+    assert len(listed) == MAX_OPTIONS and listed[0] is policy.advise(state, options)
+    assert things["loose"] in listed
     assert (np.diff(scores) <= 0).all()
     assert encode(policy, state, listed, scores)["mask"].all()
 
@@ -192,10 +347,10 @@ def test_raycast_map_never_contradicts_the_world(loop):
 
 def test_raycast_exploration_matches_the_tsdf_pipeline(loop):
     """The same policy takes about as long in both, or training would mislead."""
-    real = make_miniworld_loop(CFG)
+    real = make_miniworld_loop(SMALL)
     policy = HeuristicPolicy(**CFG["policy"])
     steps = {
-        name: [EpisodeRunner(which, policy).run(seed, 4000) for seed in (107, 100)]
+        name: [EpisodeRunner(which, policy).run(seed, 4000) for seed in (3, 5)]
         for name, which in (("raycast", loop), ("tsdf", real))
     }
     real.adapter.close()
@@ -209,11 +364,13 @@ def test_exploration_env_charges_every_step_and_bounds_the_shortest_finish(loop)
     observation = env.reset(np.random.default_rng(3))
     charged = -env.steps * 1e-3
     shortest = -observation["oracle"][0] * 1000
-    done = False
+    done, kinds = False, set()
     while not done:
         assert observation["mask"].sum() >= 2  # Paused only where there is a choice.
+        kinds.add(env.policy.options[0].kind)
         observation, reward, done, info = env.step(0)
         charged += reward
+    assert kinds >= {KEY_PICKUP, DOOR_OPEN_ACTION, GOAL, FRONTIER}
     assert info["success"] and charged == pytest.approx(-info["steps"] * 1e-3)
     # The arm reaches 1.4 m, so three legs can each end that much early.
     assert info["steps"] >= shortest - 3 * 1.4 / 0.5 * 20
@@ -231,18 +388,24 @@ def test_ground_truth_never_reaches_the_choice():
         assert torch.equal(plain.logits, informed.logits)
 
 
+def take_first_key(env):
+    """Puts the key of the first locked door in the agent's hand; returns the door."""
+    door = next(d for d in env.doors if d.doorway is env.locked[0])
+    key = next(k for k in env.keys if k.color == door.color)
+    env.entities.remove(key)
+    env.agent.carrying = key
+    return door
+
+
 def test_opened_door_clears_from_the_raycast_map(loop):
     adapter = loop.adapter
     adapter.reset(5)
     env = adapter.env
-    door = env.door
-    key = next(e for e in env.entities if isinstance(e, ColoredKey))
-    env.entities.remove(key)
-    env.agent.carrying = key
+    door = take_first_key(env)
     # Face the door from the near side.
-    axis = env.locked_doorway.axis
-    side = 1.0 if env.goal_room.index[axis] == 0 else -1.0
-    normal = np.eye(3)[axis] * side
+    axis = door.doorway.axis
+    near = min(door.doorway.rooms, key=env.region_of.__getitem__)
+    normal = np.eye(3)[axis] * np.sign((env.rooms[near].center - middle(door))[axis])
     env.agent.pos = middle(door) + normal * 1.1
     toward = -normal
     if axis == 1:
@@ -260,33 +423,39 @@ def test_opened_door_clears_from_the_raycast_map(loop):
         adapter.step(VelocityCommand())
     assert door not in env.entities
     assert (adapter.state.occ[around] == CellState.FREE).all()
-    assert not list(adapter.state.iter_entities(EntityType.DOOR))
+    color = COLOR_INDEX[door.color]
+    assert color not in {d.color for d in adapter.state.iter_entities(EntityType.DOOR)}
 
 
-def test_shortest_finish_survives_an_early_pickup(loop):
-    """The key can be in hand before the first choice between frontiers."""
-    adapter = loop.adapter
-    adapter.reset(6)
-    env = adapter.env
-    key = next(e for e in env.entities if isinstance(e, ColoredKey))
-    env.entities.remove(key)
-    env.agent.carrying = key
-    rest, first, carrying, opened = adapter.shortest_finish()
-    assert carrying and not opened and 0 < first < rest < 5000
+@pytest.mark.parametrize("seed", range(4))
+def test_shortest_finish_counts_down_as_doors_are_opened(cube, seed):
+    adapter, env = cube.adapter, cube.adapter.env
+    adapter.reset(seed)
+    rest, first, holding, doors = adapter.shortest_finish()
+    assert 0 < first < rest < 10000 and not holding and 1 <= doors <= len(env.locked)
+    take_first_key(env)
+    after = adapter.shortest_finish()
+    assert after[0] <= rest + 1e-3 or not after[2]  # Carrying a key never costs a detour.
+    for doorway in env.locked:
+        for thing in [e for e in env.entities if getattr(e, "color", None) == doorway.color]:
+            env.entities.remove(thing)
+    env.agent.carrying = None
+    rest, first, holding, doors = adapter.shortest_finish()
+    assert 0 < first == rest and not holding and doors == 0
 
 
 def test_frame_of_a_door_does_not_make_its_sighting_partial(loop):
-    """Seed 202 has its door in a floor, seen at an angle; aiming needs its true center."""
-    result = EpisodeRunner(loop, HeuristicPolicy(**CFG["policy"])).run(202, 4000)
+    """Seed 9 has its door in a floor, seen at an angle; aiming needs its true center."""
+    result = EpisodeRunner(loop, HeuristicPolicy(**CFG["policy"])).run(9, 4000)
     assert result.success and result.collisions == 0
 
 
-@pytest.mark.parametrize("seed", [8203, 8475])
-def test_shortest_finish_covers_rooms_beyond_the_initial_map(loop, seed):
+def test_shortest_finish_covers_rooms_beyond_the_initial_map(cube):
     """Opposite corners seen at an angle can be farther apart than half the map."""
-    adapter = loop.adapter
-    adapter.reset(seed)
-    places = np.abs(list(adapter._places.values()))
+    adapter = cube.adapter
+    adapter.reset(57)
+    env = adapter.env
+    places = np.abs([adapter._place_of(e) for e in (env.goal, *env.keys, *env.doors)])
     assert places.max() > -adapter.state.origin_world[0]
     rest, first, _, _ = adapter.shortest_finish()
     assert 0 < first < rest < 5000
@@ -309,8 +478,8 @@ def test_hidden_arrays_follow_when_the_map_grows(loop):
     assert (state.occ[:128] == CellState.UNKNOWN).all()
 
 
-def test_goal_beyond_the_initial_map_is_still_found(loop):
+def test_the_map_grows_with_the_flight(loop):
     policy = HeuristicPolicy(**CFG["policy"])
-    result = EpisodeRunner(loop, policy).run(8475, 3000)
+    result = EpisodeRunner(loop, policy).run(0, 4000)
     assert result.success and result.collisions == 0
-    assert max(loop.state.occ.shape) == 2 * CFG["slam"]["map_cells"]
+    assert max(loop.state.occ.shape) == 2 * SMALL["slam"]["map_cells"]

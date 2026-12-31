@@ -1,15 +1,19 @@
 # Phases 3 and 4: a flying agent in MiniWorld, mapped by a TSDF. Cells are 0.12 m.
 env:
-  room_size: 3.6            # Side of each of the eight rooms, in metres.
-  door_probability: 0.5     # Per shared wall that does not border the goal room.
-  distractor_keys: 0
+  room_size: 3.6            # Inner side of a cell of the cube, in metres.
+  cells_per_side: 3
+  merged_rooms: 5           # Rooms made of two to four cells, if they fit.
+  door_probability: 0.3     # For openings beyond those that connect the rooms.
+  locked_doors: 3           # Each has a key; at least one bars the way to the goal.
+  decoy_doors: 2            # No key fits; half of them in outer walls.
+  decoy_keys: 2             # Fit no door.
 
 # Mode 3A, exact pose and depth: the runner with `--groundtruth`, training, and tests.
 slam:
   pose_source: ground_truth  # "basalt" selects live VIO.
   depth_source: simulator    # "neural" selects Fast-FoundationStereo.
   cell_size: 0.12
-  map_cells: 128
+  map_cells: 192             # Covers the cube from any start, except some corners.
   voxel_size: 0.04
   sdf_trunc: 0.12
 
@@ -43,10 +47,10 @@ nav:
   interaction_max_elevation_deg: 60
   interaction_settle_steps: 40
   rescan_steps: 840          # Three slow turns, outlasting transient depth artifacts.
-  drop_radius: 3
+  drop_radius: 6             # More than half a doorway, so that a key never seals one.
   entity_radius: 3
   entity_tolerance: 4
-  replan_period_steps: 20
+  replan_period_steps: 40    # Replans take tens of milliseconds on a map this large.
 
 controller:
   max_speed: 0.5
@@ -62,4 +66,4 @@ policy:
   stickiness: 0.15
   same_frontier_cells: 7
 
-max_steps: 8000              # Control steps at 20 Hz.
+max_steps: 20000             # Control steps at 20 Hz.

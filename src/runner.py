@@ -9,7 +9,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path as FilePath
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -302,6 +302,7 @@ class EpisodeRunner:
         loop, result = self.loop, EpisodeResult()
         loop.reset(seed)
         self.policy.reset()
+        bodies: Set[int] = set()
         visits: Counter = Counter()
         idle = 0
 
@@ -331,7 +332,12 @@ class EpisodeRunner:
 
             if loop.settling or not loop.adapter.localized:
                 continue  # Holding still on purpose, or blind: not a livelock.
-            signature = self._signature(loop.state)
+            # Hashing the map is slow, and a moving body is rarely where it was.
+            body = self._body_signature(loop.state)
+            if body not in bodies:
+                bodies.add(body)
+                continue
+            signature = hash((body, loop.state.occ.tobytes()))
             visits[signature] += 1
             if visits[signature] > self.MAX_REPEATS:
                 result.oscillated = True
@@ -340,11 +346,11 @@ class EpisodeRunner:
         return result
 
     @staticmethod
-    def _signature(state: MentalMapState) -> int:
+    def _body_signature(state: MentalMapState) -> int:
         agent = state.agent
         entities = sorted((c, e.entity_type, e.color, e.state) for c, e in state.entities.items())
         body = (agent.world_pos, agent.yaw_rad, agent.pitch_rad, agent.inventory)
-        return hash((body, state.occ.tobytes(), tuple(entities)))
+        return hash((body, tuple(entities)))
 
 
 def warm_up() -> None:

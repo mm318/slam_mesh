@@ -29,10 +29,9 @@ from ..nav.controller import VelocityCommand
 from ..nav.frontiers import cluster_cells
 from ..nav.inflation import ball
 from .base_adapter import StepOutcome
-from .semantics import CameraView, ColorShapeDetector, SemanticTracker
+from .semantics import COLOR_INDEX, CameraView, ColorShapeDetector, SemanticTracker
 from .stereo_depth import ReducedStereo
 
-_COLOR_INDEX = {"red": 0, "green": 1, "blue": 2, "purple": 3, "yellow": 4}
 # Rotates the simulator's Y-up world into the map's Z-up world.
 _Z_UP = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=float)
 
@@ -292,7 +291,7 @@ class MiniWorldSLAMAdapter:
     def _inventory(self) -> Optional[Tuple[EntityType, int]]:
         """Gripper feedback."""
         held = self.env.agent.carrying
-        return None if held is None else (EntityType.KEY, _COLOR_INDEX[held.color])
+        return None if held is None else (EntityType.KEY, COLOR_INDEX[held.color])
 
     # --- Perception -------------------------------------------------------
 

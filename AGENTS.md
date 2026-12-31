@@ -58,8 +58,11 @@ view, into the map or a policy.
 - When no comfortable frontier is reachable, `CandidateGenerator` offers, in order:
   doors this agent opened that are impassable again, unidentified sightings, narrow
   frontiers the body still fits through, then blocked frontiers, viewed from where
-  the cheapest route meets the thinnest barrier. Without the first, a phantom that reseals a doorway
-  leaves nothing on the map to go back to.
+  the cheapest route meets the thinnest barrier. Without the first, a phantom that
+  reseals a doorway leaves nothing on the map to go back to. A doorway counts as
+  passable if any cell within the body's radius of its center can be reached: the
+  center itself may be too close to the frame, and taking that for a seal hides
+  everything further down this list.
 - With no candidate at all the agent scans for `rescan_steps` before reporting a
   deadlock. In 3D this must outlast transient depth artifacts.
 - An interaction or arrival that achieves nothing counts as an attempt; repeated
@@ -72,9 +75,16 @@ view, into the map or a policy.
 
 ### 3D
 
-- `CubeWorld` builds eight equal rooms from the seed. The goal room has one
-  connection, the locked door; the start and the key are in two other rooms on its
-  outer side. Objects never go into rooms that cannot be reached.
+- `CubeWorld` builds a 3x3x3 cube of cells from the seed and merges some of them into
+  longer rooms. Locked doors split the rooms into regions that form a tree: door `i`
+  leads into region `i + 1`, and its key lies in a region that opens earlier. The
+  start is in region 0 and the goal in another one, so some of the doors may be a
+  detour. Everything the agent needs can always be reached, in some order.
+- Decoy doors have no key and may sit in an outer wall, and decoy keys fit no door.
+  Nothing marks either as useless, and nothing in the map or a policy may: the agent
+  can only find out by exploring.
+- Every door has its own color. Opening it uses up its key, which leaves the hand free
+  for the next one.
 - Objects and the agent can be at any height, so nothing may assume a floor. The
   map's origin is the first camera pose, and the detector goes by size and shape.
 - Body motion is x/y/z plus yaw; pitch belongs to the camera, which cannot look
@@ -106,6 +116,10 @@ view, into the map or a policy.
 - An entity is removed only after it is missing from views that should show it,
   within the range at which the detector can see it.
 - A colored door panel means LOCKED. The detector has no other cue.
+- `_HUES` keeps the eight colors apart with gaps between their ranges. Check
+  `test_nothing_is_mistaken_for_an_object_of_another_color` after adding one.
+- A key seen exactly edge-on, about one full view in fifty, is left unidentified. The
+  second look that this triggers settles it.
 - Objects of one color can overlap in the image, such as a key in front of its
   door. The detector splits blobs where depth jumps; keep it that way, or the two
   merge into one large door centered between them.
@@ -122,8 +136,8 @@ view, into the map or a policy.
   gain is `unseen_volume`, unknown space in view from the frontier; without
   `view_range_cells`, as in 2D, it is the frontier's size.
 - Steps vary far more between seeds than between scores. Compare on the same
-  seeds, tune and test on different ones, and expect to need about 100. On seeds
-  100-123, 200-223, and 600-651, against 1716 steps for size and distance alone,
+  seeds, tune and test on different ones, and expect to need about 100. In the former
+  world of eight rooms, on seeds 100-123, 200-223, and 600-651, against 1716 steps for size and distance alone,
   this score took 1574 (difference 143, standard error 44) and always taking the
   nearest frontier 1628 (89, 45).
 
@@ -136,27 +150,36 @@ view, into the map or a policy.
   changes. Training and inference must share it; the scorer itself is memoryless.
 - Evaluation seeds start at 1,000,000,000 and are never trained on.
 
-### Learned explorer, 3D
+### Learned decisions, 3D
 
-- `LearnedExplorer` keeps the heuristic's rules for goals, doors, and keys and
-  learns only which frontier to head for, as a correction to the heuristic's log
-  score. Untrained it makes the heuristic's choices, and a test holds it to that.
-- A choice stands until the map has grown by `CommittedExplorer.NEWS` cells.
-  Without this, trained policies alternated between two frontiers forever in up to
-  3.5% of episodes. Sampling hides that in training, so judge the greedy policy.
-- `models/pick_393216.pt` is the best policy so far, after 393k decisions of
-  training. On 100 unseen seeds with `--tsdf` it took 1578 steps against the
-  heuristic's 1741 (difference 163, standard error 52), all solved without
-  collisions. It was trained before the rule above existed.
-  Training on to 1M did not help: validate the snapshots and take the best.
+- `LearnedExplorer` ranks everything on offer with one network: the goal, doors,
+  keys, putting a key down, and frontiers. It learns a correction to the log scores
+  that `shortlist` gives the choices of the rules. Untrained it makes the rules'
+  choices, and a test holds it to that. No kind of option is decided outside of it.
+- The network has no memory, so `CommittedExplorer` keeps it from going in circles.
+  A choice stands until the map has grown by `NEWS` cells or an object came or went.
+  One that came to nothing, or a key that was put down, waits until every other
+  option on offer was tried as often. Without these rules trained policies returned
+  to the same useless frontier forever. Sampling hides that in training, so judge
+  the greedy policy.
+- `drop_radius` keeps keys out of doorways. A key in one seals it, and the rooms
+  behind then look finished.
+- `models/decide_356352.pt` is the best policy so far: the average of the weights
+  saved between 311k and 352k decisions. On seeds 1000100200-1000100263, ray-cast, it
+  took 8320 steps against 9470 for the guarded rules (difference 1150, standard error
+  400) and 9759 for the plain ones, all solved without collisions. It was chosen over
+  the last snapshot on these same seeds; the test on unseen ones with `--tsdf` is
+  still to be done. Average the last snapshots: single ones vary a lot.
+- Compare with `heuristic, guarded`, the rules with the same guard as the network. The
+  plain rules can swap two useless keys forever, which says nothing about training.
 - It trains on `RayCastAdapter`, which replaces only rendering and the TSDF and
-  runs about seven times faster. The two must rank policies alike: on the seeds
-  under "Exploration score" their step counts correlate at 0.80-0.85 and the three
-  scores come out in the same order, 4-6% faster overall. Recheck that after
+  runs several times faster. The two must rank policies alike: in the former world, on
+  the seeds under "Exploration score", their step counts correlated at 0.80-0.85 and
+  the three scores came out in the same order, 4-6% faster overall. Recheck that after
   changing either. Report results from the TSDF pipeline (`--tsdf`), not from the
   ray-cast one.
 - The critic also sees `RayCastAdapter.shortest_finish`, which is ground truth.
-  It exists only in training; nothing that chooses a frontier may read it.
+  It exists only in training; nothing that makes a decision may read it.
 - `--jepa WEIGHT` adds `Foresight`, an auxiliary loss that predicts how the map's
   latent changes by the next decision. It lives outside `ExplorerNet`, so
   checkpoints of both variants load alike and start from the same weights for a
@@ -197,7 +220,9 @@ python -m cube_room_agent.runner --backend miniworld --seed 2 --episodes 1  # 3B
 ```
 
 - 2D: at least 98% success per environment, no oscillations, mean replan < 5 ms.
-- 3A: success with zero collisions, mean replan < 25 ms.
+- 3A: success with zero collisions. Replans slow down as the map grows, to 70 ms on
+  average in the largest ones measured; in the small worlds of the tests the mean must
+  stay below 25 ms.
 - 3B: an episode takes about twice as long as real time, because the simulation
   waits for each depth frame. Check `tracking_lost_steps` as well as success.
 

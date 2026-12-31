@@ -27,9 +27,12 @@ from ..core.mental_map import (
 )
 from ..nav.astar import Path
 
-COLOR_NAMES = ("red", "green", "blue", "purple", "yellow", "grey")
+COLOR_NAMES = ("red", "green", "blue", "purple", "yellow", "grey", "orange", "cyan", "pink")
 _COLORS = np.array(
-    [[230, 50, 50], [40, 180, 70], [60, 110, 240], [150, 70, 200], [235, 200, 40], [130, 130, 130]],
+    [
+        [230, 50, 50], [40, 180, 70], [60, 110, 240], [150, 70, 200], [235, 200, 40],
+        [130, 130, 130], [240, 130, 30], [40, 200, 220], [240, 60, 150],
+    ],
     dtype=np.uint8,
 )
 # Indexed by CellState; UNKNOWN (-1) wraps to the last row.

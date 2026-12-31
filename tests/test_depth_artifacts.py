@@ -32,10 +32,14 @@ def panel_depth(panel, pose: np.ndarray, k: np.ndarray, shape) -> np.ndarray:
     return np.where((enter < leave) & (enter > 0), enter, np.inf)
 
 
-# A door in a wall and one in the floor or ceiling.
-@pytest.mark.parametrize("seed, vertical", [(105, False), (107, True)])
+# A door in a wall and one in the floor or ceiling, of a cube with eight cells.
+@pytest.mark.parametrize("seed, vertical", [(2, False), (9, True)])
 def test_transient_phantom_door_triggers_recovery(seed, vertical):
     config = load_yaml(CONFIG_DIR / "miniworld_slam.yaml")
+    config["env"] = {
+        "cells_per_side": 2, "merged_rooms": 1,
+        "locked_doors": 1, "decoy_doors": 0, "decoy_keys": 0,
+    }
     warm_up()
     loop = make_miniworld_loop(config)
     env = loop.adapter.env
@@ -44,16 +48,17 @@ def test_transient_phantom_door_triggers_recovery(seed, vertical):
 
     def corrupted(pose, with_depth=False):
         image, depth = render(pose, with_depth)
+        door = env.doors[0]
         # Once opened, the door keeps haunting the depth image for 15 s.
-        if with_depth and env.door not in env.entities and len(phantom_frames) < 75:
+        if with_depth and door not in env.entities and len(phantom_frames) < 75:
             phantom_frames.append(loop.state.step_count)
-            depth = np.minimum(depth, panel_depth(env.door, pose, env.rig.intrinsics, depth.shape))
+            depth = np.minimum(depth, panel_depth(door, pose, env.rig.intrinsics, depth.shape))
         return image, depth.astype(np.float32) if with_depth else None
 
     env.render_camera = corrupted
     policy = HeuristicPolicy(**config["policy"])
     result = EpisodeRunner(loop, policy).run(seed, config["max_steps"])
-    assert (env.locked_doorway.axis == 1) == vertical
+    assert (env.locked[0].axis == 1) == vertical
     assert len(phantom_frames) == 75, "the artifact was never exercised"
     assert result.success and result.collisions == 0
     assert result.steps > phantom_frames[-1], "success must come after the artifact clears"
